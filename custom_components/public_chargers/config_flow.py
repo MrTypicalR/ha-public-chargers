@@ -65,9 +65,9 @@ LOCATION_DOMAINS = ["zone", "person", "device_tracker"]
 
 
 def user_agent(version: str = "") -> str:
-    """Who asks DOT-NL: this integration, without anything about you."""
+    """Who asks DOT-NL: only the name of this integration, nothing about you."""
     suffix = f"/{version}" if version else ""
-    return f"HomeAssistant-PublicChargers{suffix} (+https://github.com/MrTypicalR/ha-public-chargers)"
+    return f"HomeAssistant-PublicChargers{suffix}"
 
 
 def radius_selector() -> NumberSelector:
