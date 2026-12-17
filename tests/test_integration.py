@@ -199,7 +199,8 @@ async def test_followed_outside_the_radius(hass: HomeAssistant, dotnl: FakeDotNl
     entry = await setup_entry(hass, chargers=followed(FAR))
     free = hass.states.get(entity_id(hass, "sensor", f"{entry.entry_id}_{FAR}_free_points"))
     assert free.state == "1"
-    assert free.attributes["distance"] == 5000
+    # 5000 m north at 111,320 m per degree is 4994 m on the earth of the distance formula.
+    assert free.attributes["distance"] == 4990
 
 
 async def test_alert_message_once(hass: HomeAssistant, dotnl: FakeDotNl) -> None:
