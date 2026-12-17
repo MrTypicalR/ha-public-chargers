@@ -12,13 +12,17 @@
  *   show_followed, show_nearby: true | false
  *   show_map: true         (optional) a small map of the chargers nearby; tap a dot to see that charger
  *   map_height: 180        (optional) height of the map in pixels
- *   entry_id: ...          (optional) which place, when there are several
+ *   entry_id: ...          (optional) the place shown first, when there are several
+ *   show_places: true      (optional) with several places, buttons to switch between them
  *
  * The map is Home Assistant's own map (ha-map, with its own tiles), loaded the way the map card loads it. On a
  * version of Home Assistant without it the card simply shows no map.
+ *
+ * A charger in use shows since when, and once the integration has watched it for a while, when it is usually free
+ * again (learned per hour of the day, weekdays and weekends apart).
  */
 
-const VERSION = '0.2.0';
+const VERSION = '0.3.0';
 const DOMAIN = 'public_chargers';
 const MAP_ZOOM = 17;
 
@@ -44,6 +48,13 @@ const STRINGS = {
     bell_on: 'Notify me when {address} is free',
     bell_off: 'Stop the alert for {address}',
     alert_on: 'Alert on: you get a message when it is free',
+    alert_on_battery: 'Alert on, when the battery is below {pct}%',
+    busy_since: 'in use since {time}',
+    usually_free_at: 'usually free again around {time}',
+    usually_busy_today: 'usually in use the rest of the day',
+    often_busy_now: 'often in use around this time',
+    learning: 'learning when it is free',
+    places: 'Places',
     navigate: 'Route to {address}',
     refresh: 'Update now',
     followed_toast: 'Following {address}',
@@ -64,6 +75,7 @@ const STRINGS = {
     cfg_show_map: 'Map',
     cfg_map_height: 'Map height (px)',
     cfg_entry_id: 'Place',
+    cfg_show_places: 'Switch between places',
   },
   nl: {
     title: 'Laadpalen',
@@ -86,6 +98,13 @@ const STRINGS = {
     bell_on: 'Laat het weten als {address} vrij is',
     bell_off: 'Melding voor {address} uitzetten',
     alert_on: 'Melding aan: je krijgt bericht als hij vrij is',
+    alert_on_battery: 'Melding aan, bij een accu onder {pct}%',
+    busy_since: 'bezet sinds {time}',
+    usually_free_at: 'meestal weer vrij rond {time}',
+    usually_busy_today: 'meestal bezet de rest van de dag',
+    often_busy_now: 'vaak bezet rond deze tijd',
+    learning: 'leert nog wanneer hij vrij is',
+    places: 'Plekken',
     navigate: 'Route naar {address}',
     refresh: 'Nu bijwerken',
     followed_toast: 'Je volgt {address}',
@@ -106,6 +125,7 @@ const STRINGS = {
     cfg_show_map: 'Kaart',
     cfg_map_height: 'Hoogte van de kaart (px)',
     cfg_entry_id: 'Plek',
+    cfg_show_places: 'Wisselen tussen plekken',
   },
 };
 
@@ -156,12 +176,50 @@ function loadHaMap() {
   return haMapReady;
 }
 
+/* The hour and the day in Home Assistant's time zone, which is what the integration learns in. */
+function zoned(date, timeZone) {
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', { timeZone, hour: 'numeric', hourCycle: 'h23', weekday: 'short', year: 'numeric', month: 'numeric', day: 'numeric' })
+      .formatToParts(date);
+    const get = (type) => parts.find((part) => part.type === type)?.value;
+    return { hour: Number(get('hour')) % 24, weekend: ['Sat', 'Sun'].includes(get('weekday')), day: `${get('year')}-${get('month')}-${get('day')}` };
+  } catch (err) {
+    return { hour: date.getHours(), weekend: [0, 6].includes(date.getDay()), day: date.toDateString() };
+  }
+}
+
 class Fmt {
   constructor(hass) {
     this.lang = hass?.locale?.language || hass?.language || navigator.language || 'en';
     this.t = strings(this.lang);
     this.num = new Intl.NumberFormat(this.lang, { maximumFractionDigits: 1 });
     this.rel = new Intl.RelativeTimeFormat(this.lang, { numeric: 'auto' });
+    this.zone = hass?.config?.time_zone || undefined;
+    try {
+      this.clock = new Intl.DateTimeFormat(this.lang, { hour: 'numeric', minute: '2-digit', timeZone: this.zone });
+      this.dayClock = new Intl.DateTimeFormat(this.lang, { weekday: 'short', hour: 'numeric', minute: '2-digit', timeZone: this.zone });
+    } catch (err) {
+      this.clock = new Intl.DateTimeFormat(this.lang, { hour: 'numeric', minute: '2-digit' });
+      this.dayClock = new Intl.DateTimeFormat(this.lang, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+    }
+    this.hourClock = new Intl.DateTimeFormat(this.lang, { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' });
+  }
+
+  now() {
+    return zoned(new Date(), this.zone);
+  }
+
+  /* 17:06 today, or "wo 17:06" on an earlier day. */
+  since(iso) {
+    const time = Date.parse(iso || '');
+    if (Number.isNaN(time)) return '';
+    const date = new Date(time);
+    return zoned(date, this.zone).day === this.now().day ? this.clock.format(date) : this.dayClock.format(date);
+  }
+
+  /* An hour of the day as a time: 21:00. */
+  hour(hour) {
+    return this.hourClock.format(Date.UTC(2000, 0, 1, hour));
   }
 
   distance(meters) {
@@ -243,6 +301,9 @@ const CSS = `
   .notice { font-size: 14px; padding: 10px 12px; border-radius: 12px;
     background: color-mix(in srgb, var(--warning-color, #ffa600) 15%, transparent); }
   .more { align-self: center; }
+  .places { display: flex; flex-wrap: wrap; gap: 8px; margin-top: -4px; }
+  .status { font-size: 13px; color: var(--primary-text-color); }
+  .status.bell { color: var(--warning-color, #ffa600); }
   .source { font-size: 11px; color: var(--secondary-text-color); text-align: right; }
 `;
 
@@ -294,6 +355,7 @@ class PublicChargersCard extends HTMLElement {
             { name: 'only_free', default: false, selector: { boolean: {} } },
             { name: 'show_followed', default: true, selector: { boolean: {} } },
             { name: 'show_nearby', default: true, selector: { boolean: {} } },
+            { name: 'show_places', default: true, selector: { boolean: {} } },
           ],
         },
         {
@@ -313,8 +375,10 @@ class PublicChargersCard extends HTMLElement {
   setConfig(config) {
     this._config = {
       max_items: 8, only_free: false, maps: 'google', show_followed: true, show_nearby: true, show_map: true, map_height: 180,
+      show_places: true,
       ...(config || {}),
     };
+    this._placeId = null;
     this._onlyFree = null;
     this._shown = 0;
     this._signature = '';
@@ -351,26 +415,34 @@ class PublicChargersCard extends HTMLElement {
     return { columns: 12, min_columns: 6 };
   }
 
-  /* The nearby sensor of the place: by translation key, so renaming it does not matter. */
-  _find() {
+  /* The nearby sensors of all places: by translation key, so renaming them does not matter. The configured place
+     comes first, then home, then the others by name. */
+  _places() {
     const hass = this._hass;
-    const wanted = this._config.entry_id;
+    const found = [];
     for (const reg of Object.values(hass.entities || {})) {
       if (reg.platform !== DOMAIN || reg.translation_key !== 'free_nearby') continue;
       const state = hass.states[reg.entity_id];
-      if (!state) continue;
-      if (wanted && state.attributes.config_entry_id !== wanted) continue;
-      return state;
+      if (state?.attributes?.config_entry_id) found.push(state);
     }
-    return null;
+    const first = this._config.entry_id;
+    const rank = (state) => (state.attributes.config_entry_id === first ? 0 : state.attributes.location === 'zone.home' ? 1 : 2);
+    return found.sort((a, b) => rank(a) - rank(b) || String(a.attributes.place || '').localeCompare(String(b.attributes.place || '')));
+  }
+
+  _find(places = this._places()) {
+    const wanted = this._placeId || this._config.entry_id;
+    return places.find((state) => state.attributes.config_entry_id === wanted) || places[0] || null;
   }
 
   _render(force = false) {
     if (!this._hass || !this._config) return;
-    const state = this._find();
+    const places = this._places();
+    const state = this._find(places);
     const signature = JSON.stringify([
       this._hass.locale, this._hass.themes?.darkMode, this._config, state?.last_updated, state?.state, [...this._pending],
-      this._shown, this._onlyFree, this._selected, this._mapOk,
+      this._shown, this._onlyFree, this._selected, this._mapOk, places.map((one) => [one.attributes.config_entry_id, one.attributes.place]),
+      this._placeId,
     ]);
     if (!force && signature === this._signature) return;
     this._signature = signature;
@@ -407,12 +479,13 @@ class PublicChargersCard extends HTMLElement {
         <button class="icon-btn ${refreshing ? 'spin' : ''}" data-act="refresh" title="${esc(t.refresh)}" aria-label="${esc(t.refresh)}" ${refreshing ? 'disabled' : ''}>
           <ha-icon icon="mdi:refresh"></ha-icon>
         </button>
-      </div>`;
+      </div>${this._placesHtml(places, attrs.config_entry_id)}`;
 
     const sections = [];
     if (state.state === 'unavailable') sections.push(`<div class="notice">${esc(t.unavailable)}</div>`);
     // The charger tapped on the map, right under it.
     const picked = this._selected ? this._chargers.get(this._selected) : null;
+    this._batteryBelow = Number(attrs.battery_below) || null;
     if (picked) sections.push(`<div class="list picked">${this._row(picked, followedIds.has(picked.id))}</div>`);
     if (this._config.show_followed && followed.length) {
       sections.push(`
@@ -426,6 +499,15 @@ class PublicChargersCard extends HTMLElement {
 
     if (this._config.show_map === false || state.state === 'unavailable') this._hideMap();
     else this._drawMap(attrs, nearby, followed, followedIds);
+  }
+
+  _placesHtml(places, current) {
+    if (places.length < 2 || this._config.show_places === false) return '';
+    const t = this._fmt.t;
+    return `<div class="places" role="group" aria-label="${esc(t.places)}">${places.map((one) => {
+      const id = one.attributes.config_entry_id;
+      return `<button class="chip" data-act="place" data-id="${esc(id)}" aria-pressed="${id === current}">${esc(one.attributes.place || id)}</button>`;
+    }).join('')}</div>`;
   }
 
   /* ---- The map ---- */
@@ -486,7 +568,7 @@ class PublicChargersCard extends HTMLElement {
       id: 'place',
       location: center,
       radius,
-      element: this._placeEl(),
+      element: this._placeEl(this._placeIcon(attrs)),
       elementSize: [24, 24],
       title: attrs.place || t.title,
       color: circle,
@@ -528,14 +610,27 @@ class PublicChargersCard extends HTMLElement {
     this._map?.fitMap?.({ pad: 0.06, zoom: MAP_ZOOM });
   }
 
-  _placeEl() {
+  /* The icon of the place: its own icon, else one for its kind (home, zone, person, tracker). */
+  _placeIcon(attrs) {
+    const id = String(attrs.location || 'zone.home');
+    const own = this._hass.entities?.[id]?.icon || this._hass.states[id]?.attributes?.icon;
+    if (own) return own;
+    if (id === 'zone.home') return 'mdi:home';
+    if (id.startsWith('person.')) return 'mdi:account';
+    if (id.startsWith('device_tracker.')) return 'mdi:crosshairs-gps';
+    return 'mdi:map-marker';
+  }
+
+  _placeEl(icon) {
     if (!this._placeElement) {
       const el = document.createElement('div');
       el.innerHTML = `<div style="width:100%;height:100%;box-sizing:border-box;border-radius:50%;display:grid;place-items:center;
         background:var(--primary-color);color:var(--text-primary-color, #fff);border:2px solid var(--card-background-color, #fff);
-        box-shadow:0 1px 3px rgba(0,0,0,.35);--mdc-icon-size:14px"><ha-icon icon="mdi:home"></ha-icon></div>`;
+        box-shadow:0 1px 3px rgba(0,0,0,.35);--mdc-icon-size:14px"><ha-icon></ha-icon></div>`;
       this._placeElement = el;
     }
+    const iconEl = this._placeElement.querySelector('ha-icon');
+    if (iconEl.getAttribute('icon') !== icon) iconEl.setAttribute('icon', icon);
     return this._placeElement;
   }
 
@@ -618,7 +713,16 @@ class PublicChargersCard extends HTMLElement {
       if (item.operator) meta.push(`<span>${esc(item.operator)}</span>`);
       if (item.stale) meta.push(`<span class="warn">${esc(fill(t.stale, { age: fmt.age(item.updated) }))}</span>`);
     }
-    if (isFollowed && item.alert) meta.push(`<span class="bell">${esc(t.alert_on)}</span>`);
+    // Since when it is in use, and when it is usually free: a line of its own.
+    const status = [];
+    if (found && !item.stale) {
+      if (free === 0 && total > 0 && item.updated) status.push(fill(t.busy_since, { time: fmt.since(item.updated) }));
+      const usual = this._usualText(item, free, isFollowed);
+      if (usual) status.push(usual);
+    }
+    const bellText = isFollowed && item.alert
+      ? (this._batteryBelow ? fill(t.alert_on_battery, { pct: this._batteryBelow }) : t.alert_on)
+      : '';
     const address = item.address || item.id;
     const busy = this._pending.has(`${item.id}`);
     const bell = isFollowed
@@ -644,16 +748,46 @@ class PublicChargersCard extends HTMLElement {
         <div class="info">
           <div class="address" title="${esc(address)}">${esc(address)}</div>
           <div class="meta">${meta.join('<span aria-hidden="true">·</span>')}</div>
+          ${status.length ? `<div class="status">${esc(status.join(' · '))}</div>` : ''}
+          ${bellText ? `<div class="status bell">${esc(bellText)}</div>` : ''}
         </div>
         <div class="actions">${bell}${star}${route}</div>
       </div>`;
+  }
+
+  /* When a charger is usually free, from what the integration learned: per hour of the day, 0 (never) to 9 (always)
+     free, or "." for an hour it has not watched long enough. */
+  _usualText(item, free, isFollowed) {
+    const fmt = this._fmt;
+    const t = fmt.t;
+    const now = fmt.now();
+    const line = Array.isArray(item.usual) ? String(item.usual[now.weekend ? 1 : 0] || '') : '';
+    const known = (hour) => line.length === 24 && line[hour] !== '.';
+    if (!line.split('').some((_, hour) => known(hour))) return isFollowed ? t.learning : null;
+    if (free === 0) {
+      let rest = 0;
+      for (let hour = now.hour + 1; hour < 24; hour += 1) {
+        if (!known(hour)) continue;
+        rest += 1;
+        if (Number(line[hour]) >= 6) return fill(t.usually_free_at, { time: fmt.hour(hour) });
+      }
+      return now.hour < 23 && rest === 23 - now.hour ? t.usually_busy_today : null;
+    }
+    return known(now.hour) && Number(line[now.hour]) <= 3 ? t.often_busy_now : null;
   }
 
   _onClick(event) {
     const button = event.target.closest?.('[data-act]');
     if (!button || button.disabled) return;
     const act = button.dataset.act;
-    if (act === 'only-free') {
+    if (act === 'place') {
+      if (button.dataset.id !== this._entryId) {
+        this._placeId = button.dataset.id;
+        this._selected = null;
+        this._shown = 0;
+        this._render(true);
+      }
+    } else if (act === 'only-free') {
       this._onlyFree = !(this._onlyFree ?? Boolean(this._config.only_free));
       this._render(true);
     } else if (act === 'more') {

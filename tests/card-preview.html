@@ -114,29 +114,43 @@
 <script src="../custom_components/public_chargers/frontend/public-chargers-card.js"></script>
 <script>
   const iso = (minutesAgo) => new Date(Date.now() - minutesAgo * 60000).toISOString();
+  // What the integration learned: per hour of the day 0 (never free) to 9 (always free), or . (not known yet).
+  const line = (fn) => Array.from({ length: 24 }, (_, hour) => fn(hour)).join('');
+  const evenings = line((h) => (h < 7 ? '9' : h < 18 ? '1' : h < 21 ? '4' : '8'));
   const charger = (id, address, available, total, distance, extra = {}) => ({
     id, address, available, total, distance, operator: 'Test Energy', power_kw: 11, plugs: ['Type 2'], dc: false,
     updated: iso(20), stale: false, latitude: 52.09 + Math.cos(distance) * distance / 111320,
     longitude: 5.12 + Math.sin(distance) * distance / (111320 * 0.615), ...extra,
   });
   let nearby = [
-    charger('NL-TST-1', 'Teststraat 12', 0, 2, 120, { followed: true }),
-    charger('NL-TST-2', 'Voorbeeldlaan 3', 1, 2, 240, { operator: 'Example Charging', power_kw: 22 }),
+    charger('NL-TST-1', 'Teststraat 12', 0, 2, 120, { followed: true, updated: iso(95), usual: [evenings, evenings] }),
+    charger('NL-TST-2', 'Voorbeeldlaan 3', 1, 2, 240, { operator: 'Example Charging', power_kw: 22, usual: [line(() => '2'), line(() => '.')] }),
     charger('NL-TST-3', 'Proefplein 1', 3, 8, 410, { operator: 'Sample Power', plugs: ['CCS', 'Type 2'], dc: true, power_kw: 150 }),
     charger('NL-TST-4', 'Kade 45', 0, 2, 560, { stale: true, updated: iso(60 * 24 * 40) }),
     charger('NL-TST-5', 'Molenweg 8', 2, 2, 700),
-    charger('NL-TST-6', 'Stationsstraat 101', 0, 4, 820, { operator: 'Example Charging' }),
+    charger('NL-TST-6', 'Stationsstraat 101', 0, 4, 820, { operator: 'Example Charging', updated: iso(60 * 26), usual: [line(() => '1'), line(() => '1')] }),
     charger('NL-TST-7', 'Parkweg 2', 1, 2, 880),
     charger('NL-TST-8', 'Dorpsstraat 77', 0, 2, 930),
     charger('NL-TST-9', 'Lindelaan 5', 1, 2, 960),
     charger('NL-TST-10', 'Beukenhof 9', 2, 2, 990),
   ];
   let followed = [
-    { ...charger('NL-TST-1', 'Teststraat 12', 0, 2, 120), found: true, alert: true,
+    { ...charger('NL-TST-1', 'Teststraat 12', 0, 2, 120, { updated: iso(95), usual: [evenings, evenings] }), found: true, alert: true,
       points: [{ connector: 'IEC_62196_T2', name: 'Type 2', format: 'socket', dc: false, power_kw: 11, available: 0, total: 2 }] },
     { id: 'NL-TST-99', address: 'Oude Haven 4', operator: 'Test Energy', latitude: 52.1, longitude: 5.13, found: false, alert: false },
   ];
   const full = { nearby, followed };
+  // A second place that follows the car.
+  const car = [52.104, 5.152];
+  const atCar = (id, address, available, total, distance, extra = {}) => ({
+    ...charger(id, address, available, total, distance, extra),
+    latitude: car[0] + Math.cos(distance) * distance / 111320, longitude: car[1] + Math.sin(distance) * distance / (111320 * 0.615),
+  });
+  const carNearby = [
+    atCar('NL-TST-20', 'Kantoorpad 1', 2, 4, 90),
+    atCar('NL-TST-21', 'Werkstraat 18', 0, 2, 330, { updated: iso(40) }),
+    atCar('NL-TST-22', 'Industrieweg 7', 1, 2, 610),
+  ];
   let lang = 'nl';
   let empty = false;
 
@@ -145,20 +159,31 @@
     return {
       locale: { language: lang },
       language: lang,
-      config: { latitude: 52.09, longitude: 5.12 },
+      config: { latitude: 52.09, longitude: 5.12, time_zone: 'Europe/Amsterdam' },
       themes: { darkMode: document.body.classList.contains('dark') },
       entities: {
+        'sensor.auto_free_chargers_nearby': { entity_id: 'sensor.auto_free_chargers_nearby', platform: 'public_chargers', translation_key: 'free_nearby' },
         'sensor.thuis_free_chargers_nearby': { entity_id: 'sensor.thuis_free_chargers_nearby', platform: 'public_chargers', translation_key: 'free_nearby' },
       },
       states: {
         'zone.home': { entity_id: 'zone.home', state: '0', attributes: { latitude: 52.09, longitude: 5.12, radius: 100 } },
+        'device_tracker.test_car': { entity_id: 'device_tracker.test_car', state: 'not_home', attributes: { latitude: car[0], longitude: car[1] } },
+        'sensor.auto_free_chargers_nearby': {
+          entity_id: 'sensor.auto_free_chargers_nearby',
+          state: String(carNearby.filter((item) => item.available > 0).length),
+          last_updated: String(Math.random()),
+          attributes: {
+            config_entry_id: 'entry-2', place: 'Auto', location: 'device_tracker.test_car', radius: 1000, chargers: carNearby,
+            followed: [], nearby_updated: iso(2), updated: iso(0), battery_below: null,
+          },
+        },
         'sensor.thuis_free_chargers_nearby': {
           entity_id: 'sensor.thuis_free_chargers_nearby',
           state: String(list.filter((item) => item.available > 0).length),
           last_updated: String(Math.random()),
           attributes: {
             config_entry_id: 'entry-1', place: lang === 'nl' ? 'Thuis' : 'Home', location: 'zone.home', radius: 1000, chargers: list,
-            followed: empty ? [] : followed, nearby_updated: iso(3), updated: iso(0),
+            followed: empty ? [] : followed, nearby_updated: iso(3), updated: iso(0), battery_below: 40,
           },
         },
       },
@@ -192,7 +217,7 @@
   document.getElementById('theme').onclick = () => { document.body.classList.toggle('dark'); update(); };
   document.getElementById('lang').onclick = () => { lang = lang === 'nl' ? 'en' : 'nl'; update(); };
   document.getElementById('empty').onclick = () => { empty = !empty; update(); };
-  document.getElementById('narrow').setConfig({ maps: 'apple' });
+  document.getElementById('narrow').setConfig({ maps: 'apple', entry_id: 'entry-1' });
   document.getElementById('wide').setConfig({ title: 'Laadpalen bij huis', max_items: 4, only_free: true, map_height: 240 });
   update();
 </script>

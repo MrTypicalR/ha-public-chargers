@@ -48,11 +48,30 @@
           "maps_app": "De knop Navigate in de melding opent deze app.",
           "notify_devices": "Telefoons met de Home Assistant-app.",
           "notify_open_path": "Een dashboardpad, bijvoorbeeld /lovelace/laadpalen. Leeg opent de app."
+        },
+        "sections": {
+          "car": {
+            "name": "Auto",
+            "description": "Optioneel. Met de accu van de auto gekozen komen de meldingen van vrije laadpalen alleen als de accu laag is, en niet zolang de auto aan de stekker zit. Kies je ook waar de auto is, dan krijg je bij thuiskomst met een lage accu de dichtstbijzijnde vrije laadpaal.",
+            "data": {
+              "car_battery": "Accu",
+              "battery_below": "Alleen als de accu lager is dan",
+              "car_plugged": "Aan de stekker",
+              "car_tracker": "Waar de auto is"
+            },
+            "data_description": {
+              "car_battery": "Een accusensor van de auto, in procent. Leeg: de meldingen komen ongeacht de accu.",
+              "battery_below": "De meldingen van vrije laadpalen wachten tot de accu lager is dan dit. De melding blijft zolang aan.",
+              "car_plugged": "Een stekker- of laadsensor van de auto. Zolang die aan staat, komen er geen meldingen van vrije laadpalen.",
+              "car_tracker": "De tracker van de auto. Komt hij aan op de plek (een zone) met de accu onder het niveau hierboven, dan krijg je de dichtstbijzijnde vrije laadpaal, een gevolgde eerst. Werkt alleen met de accu erbij."
+            }
+          }
         }
       }
     },
     "error": {
-      "too_many": "Volg hoogstens 10 laadpalen per plek."
+      "too_many": "Volg hoogstens 10 laadpalen per plek.",
+      "tracker_needs_battery": "Kies ook de accu: de melding bij aankomst komt alleen als de accu laag is."
     }
   },
   "selector": {

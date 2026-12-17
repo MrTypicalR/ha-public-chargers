@@ -48,11 +48,30 @@
           "maps_app": "The Navigate button in the message opens this app.",
           "notify_devices": "Phones with the Home Assistant app.",
           "notify_open_path": "A dashboard path, for example /lovelace/chargers. Empty opens the app."
+        },
+        "sections": {
+          "car": {
+            "name": "Car",
+            "description": "Optional. With the car's battery chosen, the free-charger messages only come while the battery is low, and not while the car is plugged in. With its tracker as well, arriving home with a low battery gives a message with the nearest free charger.",
+            "data": {
+              "car_battery": "Battery",
+              "battery_below": "Only when the battery is below",
+              "car_plugged": "Plugged in",
+              "car_tracker": "Where the car is"
+            },
+            "data_description": {
+              "car_battery": "A battery sensor of the car, in percent. Empty: the messages come whatever the battery is.",
+              "battery_below": "The free-charger messages wait until the battery is below this. The alert stays on meanwhile.",
+              "car_plugged": "A plug or charging sensor of the car. While it is on, no free-charger messages come.",
+              "car_tracker": "The car's tracker. When it arrives in the place (a zone) with the battery below the level above, you get the nearest free charger, a followed one first. Needs the battery."
+            }
+          }
         }
       }
     },
     "error": {
-      "too_many": "Follow at most 10 chargers per place."
+      "too_many": "Follow at most 10 chargers per place.",
+      "tracker_needs_battery": "Choose the battery too: the arrival message is only sent when the battery is low."
     }
   },
   "selector": {

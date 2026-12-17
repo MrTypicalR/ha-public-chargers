@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
@@ -27,15 +28,18 @@ from .const import (
     DEFAULT_WATCH_INTERVAL,
     DOMAIN,
 )
-from .models import DEFAULT_CONNECTORS, Charger, PointGroup, distance_m, free_points
+from .models import DEFAULT_CONNECTORS, Charger, PointGroup, Usual, distance_m, free_points
 
 if TYPE_CHECKING:
+    from .car import CarWatch
     from .notifier import Alerts
 
 _LOGGER = logging.getLogger(__name__)
 
 # A failed fetch keeps the last data this many times in a row before the entities become unavailable.
 TOLERATED_FAILURES = 2
+# What is learned about when chargers are free is written to disk at most this often (seconds), to spare the disk.
+USUAL_SAVE_DELAY = 1800
 
 type ChargersConfigEntry = ConfigEntry[ChargersCoordinator]
 
@@ -83,6 +87,14 @@ class ChargersData:
     updated: datetime | None = None
 
 
+def usual_store(hass: HomeAssistant, entry_id: str) -> Store[dict[str, Any]]:
+    """The store of what is learned about a place. One per place, so a reload reads what is not on disk yet."""
+    stores: dict[str, Store[dict[str, Any]]] = hass.data.setdefault(f"{DOMAIN}_usual_stores", {})
+    if entry_id not in stores:
+        stores[entry_id] = Store(hass, 1, f"{DOMAIN}.{entry_id}.usual")
+    return stores[entry_id]
+
+
 def followed_options(entry: ConfigEntry) -> dict[str, dict[str, Any]]:
     """The chargers you follow, as kept in the options: id with address, operator and place."""
     raw = entry.options.get(CONF_CHARGERS)
@@ -120,6 +132,7 @@ class ChargersCoordinator(DataUpdateCoordinator[ChargersData]):
 
     config_entry: ChargersConfigEntry
     alerts: Alerts
+    car: CarWatch
 
     def __init__(self, hass: HomeAssistant, entry: ChargersConfigEntry, client: DotNlClient) -> None:
         """Read the settings and options."""
@@ -146,6 +159,13 @@ class ChargersCoordinator(DataUpdateCoordinator[ChargersData]):
         self._nearby_center: tuple[float, float] | None = None
         self._refresh_nearby = False
         self._failures = 0
+        self.usual = Usual()
+        self._usual_store = usual_store(hass, entry.entry_id)
+        self._usual_save_at: datetime | None = None
+
+    async def async_load_usual(self) -> None:
+        """Read what was learned about when the chargers are free."""
+        self.usual = Usual(await self._usual_store.async_load())
 
     @property
     def place(self) -> str:
@@ -189,7 +209,9 @@ class ChargersCoordinator(DataUpdateCoordinator[ChargersData]):
         now = dt_util.utcnow()
         center = self.center()
         seen: dict[str, Charger] = {}
+        fresh = False
         if self._nearby_due(now, center):
+            fresh = True
             seen = await self.client.async_around(center[0], center[1], self.radius)
             nearby: list[Nearby] = []
             for charger in seen.values():
@@ -225,7 +247,27 @@ class ChargersCoordinator(DataUpdateCoordinator[ChargersData]):
                 groups=charger.points_for(self.connectors),
                 distance=distance_m(center[0], center[1], charger.latitude, charger.longitude),
             )
+        self._learn(now, followed, fresh)
         return ChargersData(nearby=list(self._nearby), followed=followed, nearby_updated=self._nearby_at, updated=now)
+
+    def _learn(self, now: datetime, followed: dict[str, Followed], fresh: bool) -> None:
+        """Note which chargers have a free point now: the followed ones every time, the rest when just fetched."""
+        moment = dt_util.as_local(now)
+        watch = self.update_interval.total_seconds() / 60 if self.update_interval else 1.0
+        for item in followed.values():
+            if item.charger is not None and not item.charger.is_stale(now):
+                self.usual.record(item.id, item.available > 0, moment, watch)
+        if fresh:
+            step = self.nearby_interval.total_seconds() / 60
+            for near in self._nearby:
+                if near.charger.id not in followed and not near.charger.is_stale(now):
+                    self.usual.record(near.charger.id, free_points(near.groups) > 0, moment, step)
+        self.usual.prune(now)
+        # Asking again before the write would push the write back, so ask once per delay; the store writes what is
+        # learned by then, and writes a pending save when Home Assistant stops.
+        if self._usual_save_at is None or now >= self._usual_save_at:
+            self._usual_store.async_delay_save(self.usual.as_dict, USUAL_SAVE_DELAY)
+            self._usual_save_at = now + timedelta(seconds=USUAL_SAVE_DELAY)
 
     def find(self, charger_id: str) -> Charger | None:
         """A charger nearby or followed, by id."""

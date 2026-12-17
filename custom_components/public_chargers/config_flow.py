@@ -9,6 +9,7 @@ import voluptuous as vol
 
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.data_entry_flow import section
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
     BooleanSelector,
@@ -28,6 +29,11 @@ from homeassistant.helpers.selector import (
 
 from .api import DotNlClient, DotNlError
 from .const import (
+    CONF_BATTERY_BELOW,
+    CONF_CAR,
+    CONF_CAR_BATTERY,
+    CONF_CAR_PLUGGED,
+    CONF_CAR_TRACKER,
     CONF_CHARGERS,
     CONF_CONNECTORS,
     CONF_KEEP_ALERT,
@@ -39,6 +45,7 @@ from .const import (
     CONF_NOTIFY_PATH,
     CONF_RADIUS,
     CONF_WATCH_INTERVAL,
+    DEFAULT_BATTERY_BELOW,
     DEFAULT_LOCATION,
     DEFAULT_MAPS_APP,
     DEFAULT_NEARBY_INTERVAL,
@@ -77,6 +84,53 @@ def radius_selector() -> NumberSelector:
             min=MIN_RADIUS, max=MAX_RADIUS, step=50, mode=NumberSelectorMode.BOX, unit_of_measurement="m"
         )
     )
+
+
+def car_section(options: dict[str, Any]) -> section:
+    """The car: its battery, plug and tracker, folded away. The suggested values are set here, inside the section."""
+
+    def suggested(key: str, default: Any = None) -> dict[str, Any]:
+        value = options.get(key, default)
+        return {"suggested_value": value} if value not in (None, "") else {}
+
+    return section(
+        vol.Schema(
+            {
+                vol.Optional(CONF_CAR_BATTERY, description=suggested(CONF_CAR_BATTERY)): EntitySelector(
+                    EntitySelectorConfig(domain="sensor", device_class="battery")
+                ),
+                vol.Optional(
+                    CONF_BATTERY_BELOW, description=suggested(CONF_BATTERY_BELOW, DEFAULT_BATTERY_BELOW)
+                ): NumberSelector(
+                    NumberSelectorConfig(
+                        min=5, max=100, step=5, mode=NumberSelectorMode.SLIDER, unit_of_measurement="%"
+                    )
+                ),
+                vol.Optional(CONF_CAR_PLUGGED, description=suggested(CONF_CAR_PLUGGED)): EntitySelector(
+                    EntitySelectorConfig(domain="binary_sensor", device_class=["plug", "battery_charging"])
+                ),
+                vol.Optional(CONF_CAR_TRACKER, description=suggested(CONF_CAR_TRACKER)): EntitySelector(
+                    EntitySelectorConfig(domain=["device_tracker", "person"])
+                ),
+            }
+        ),
+        {"collapsed": not options.get(CONF_CAR_BATTERY)},
+    )
+
+
+def car_options(user_input: dict[str, Any]) -> dict[str, Any]:
+    """The car options from the section of the form, kept flat in the options."""
+    car = user_input.get(CONF_CAR) or {}
+    try:
+        below = int(car.get(CONF_BATTERY_BELOW, DEFAULT_BATTERY_BELOW))
+    except (TypeError, ValueError):
+        below = DEFAULT_BATTERY_BELOW
+    return {
+        CONF_CAR_BATTERY: str(car.get(CONF_CAR_BATTERY) or ""),
+        CONF_BATTERY_BELOW: below,
+        CONF_CAR_PLUGGED: str(car.get(CONF_CAR_PLUGGED) or ""),
+        CONF_CAR_TRACKER: str(car.get(CONF_CAR_TRACKER) or ""),
+    }
 
 
 def place_of(hass: HomeAssistant, entity_id: str) -> tuple[float, float] | None:
@@ -181,8 +235,11 @@ class PublicChargersOptionsFlow(OptionsFlow):
         errors: dict[str, str] = {}
         if user_input is not None:
             chosen = [str(item) for item in user_input.get(CONF_CHARGERS) or []]
+            car = car_options(user_input)
             if len(chosen) > MAX_FOLLOWED:
                 errors[CONF_CHARGERS] = "too_many"
+            elif car[CONF_CAR_TRACKER] and not car[CONF_CAR_BATTERY]:
+                errors["base"] = "tracker_needs_battery"
             else:
                 return self.async_create_entry(
                     data={
@@ -196,9 +253,13 @@ class PublicChargersOptionsFlow(OptionsFlow):
                         CONF_MAPS_APP: str(user_input.get(CONF_MAPS_APP) or DEFAULT_MAPS_APP),
                         CONF_NOTIFY_DEVICES: list(user_input.get(CONF_NOTIFY_DEVICES) or []),
                         CONF_NOTIFY_PATH: str(user_input.get(CONF_NOTIFY_PATH) or "").strip(),
+                        **car,
                     }
                 )
-        options = self.config_entry.options
+        options = dict(self.config_entry.options)
+        if user_input is not None:
+            # Show what was just filled in again, also in the car section.
+            options.update(car_options(user_input))
         schema = vol.Schema(
             {
                 vol.Required(CONF_RADIUS, default=DEFAULT_RADIUS): radius_selector(),
@@ -245,11 +306,12 @@ class PublicChargersOptionsFlow(OptionsFlow):
                     DeviceSelectorConfig(integration="mobile_app", multiple=True)
                 ),
                 vol.Optional(CONF_NOTIFY_PATH): TextSelector(),
+                vol.Optional(CONF_CAR): car_section(options),
             }
         )
         suggested = {**options, CONF_CHARGERS: list(followed_options(self.config_entry))}
         if user_input is not None:
-            suggested = {**suggested, **user_input}
+            suggested = {**suggested, **{key: value for key, value in user_input.items() if key != CONF_CAR}}
         return self.async_show_form(
             step_id="init",
             data_schema=self.add_suggested_values_to_schema(schema, suggested),

@@ -382,3 +382,145 @@ def free_message(
         extra.append(f"{distance_text(distance)} from {place}")
     message = f"{sentence}. {', '.join(extra)}." if extra else f"{sentence}."
     return {"title": "Charger free", "message": message}
+
+
+def radius_text(meters: float) -> str:
+    """800 m, 1 km or 1.5 km."""
+    if meters < 1000:
+        return f"{round_distance(meters)} m"
+    return f"{meters / 1000:g} km"
+
+
+def arrival_message(
+    battery: float,
+    place: str,
+    radius: float,
+    address: str | None = None,
+    groups: tuple[PointGroup, ...] = (),
+    distance: float | None = None,
+) -> dict[str, str]:
+    """The push message when the car arrives with a low battery: the nearest free charger, or that none is free."""
+    title = f"Battery {round(battery)}%"
+    if address is None:
+        return {"title": title, "message": f"No free charger within {radius_text(radius)} of {place} right now."}
+    free, total = free_points(groups), total_points(groups)
+    sentence = f"Free charger: {address}, {free} of {total} free" if total > 1 else f"Free charger: {address}"
+    if text := points_text(groups):
+        sentence += f" ({text})"
+    if distance is not None and place:
+        sentence += f", {distance_text(distance)} from {place}"
+    return {"title": title, "message": f"{sentence}."}
+
+
+# ---- When a charger is usually free ----
+
+# An hour of the day counts once a charger was watched in it this many minutes (weekdays and weekends apart).
+USUAL_MIN_MINUTES = 120.0
+# An hour that holds more than this many minutes is halved, so the last weeks count most.
+USUAL_CAP_MINUTES = 900.0
+# Chargers kept per place; the ones seen longest ago go first.
+USUAL_MAX_CHARGERS = 60
+# A charger not seen for this long is forgotten.
+USUAL_FORGET_AFTER = timedelta(days=60)
+HOURS = 24
+
+
+def usual_hour(moment: datetime) -> int:
+    """The cell of a local time: the hour of the day, plus 24 on Saturday and Sunday."""
+    return moment.hour + (HOURS if moment.weekday() >= 5 else 0)
+
+
+def _minutes_list(value: Any) -> list[float] | None:
+    if not isinstance(value, list) or len(value) != 2 * HOURS:
+        return None
+    numbers = [_number(item) for item in value]
+    if any(number is None or number < 0 for number in numbers):
+        return None
+    return [float(number) for number in numbers if number is not None]
+
+
+class Usual:
+    """When chargers are usually free, learned while watching them.
+
+    Per charger and hour of the day (weekdays and weekends apart) it keeps how many minutes the charger was
+    watched, and in how many of those it had a free point. Every look at a charger counts for the time since the
+    look before it; after a gap (Home Assistant was off) it counts as one normal step.
+    """
+
+    def __init__(self, data: Mapping[str, Any] | None = None) -> None:
+        """Read what was kept; anything that does not fit is left out."""
+        self.chargers: dict[str, dict[str, Any]] = {}
+        raw = data.get("chargers") if isinstance(data, Mapping) else None
+        if not isinstance(raw, Mapping):
+            return
+        for charger_id, item in raw.items():
+            if not isinstance(item, Mapping):
+                continue
+            free, seen = _minutes_list(item.get("free")), _minutes_list(item.get("seen"))
+            last, first = _number(item.get("last")), _number(item.get("first"))
+            if free is None or seen is None or last is None:
+                continue
+            self.chargers[str(charger_id)] = {
+                "free": [min(a, b) for a, b in zip(free, seen, strict=True)],
+                "seen": seen,
+                "last": last,
+                "first": first if first is not None else last,
+            }
+
+    def record(self, charger_id: str, free: bool, moment: datetime, step_minutes: float) -> None:
+        """One look at a charger at a local time; step_minutes is the normal time between two looks."""
+        stamp = moment.timestamp()
+        item = self.chargers.get(charger_id)
+        if item is None:
+            item = {"free": [0.0] * (2 * HOURS), "seen": [0.0] * (2 * HOURS), "last": None, "first": stamp}
+            self.chargers[charger_id] = item
+        last = item["last"]
+        minutes = step_minutes if last is None else (stamp - last) / 60
+        if minutes > 2 * step_minutes:
+            minutes = step_minutes
+        item["last"] = stamp
+        if minutes <= 0:
+            return
+        cell = usual_hour(moment)
+        item["seen"][cell] += minutes
+        if free:
+            item["free"][cell] += minutes
+        if item["seen"][cell] > USUAL_CAP_MINUTES:
+            item["seen"][cell] /= 2
+            item["free"][cell] /= 2
+
+    def prune(self, now: datetime) -> None:
+        """Forget chargers not seen for long, and keep the ones seen last."""
+        limit = now.timestamp() - USUAL_FORGET_AFTER.total_seconds()
+        for charger_id in [key for key, item in self.chargers.items() if (item["last"] or 0) < limit]:
+            del self.chargers[charger_id]
+        if len(self.chargers) > USUAL_MAX_CHARGERS:
+            newest = sorted(self.chargers, key=lambda key: self.chargers[key]["last"] or 0, reverse=True)
+            for charger_id in newest[USUAL_MAX_CHARGERS:]:
+                del self.chargers[charger_id]
+
+    def profile(self, charger_id: str) -> list[str] | None:
+        """Two lines of 24 hours, weekdays then weekends: 0 (never free) to 9 (always free), or . (not known yet)."""
+        item = self.chargers.get(charger_id)
+        if item is None:
+            return None
+        cells = [
+            str(round(9 * free / seen)) if seen >= USUAL_MIN_MINUTES else "."
+            for free, seen in zip(item["free"], item["seen"], strict=True)
+        ]
+        return ["".join(cells[:HOURS]), "".join(cells[HOURS:])]
+
+    def as_dict(self) -> dict[str, Any]:
+        """What is kept on disk."""
+        return {
+            "chargers": {
+                charger_id: {
+                    "free": [round(value, 1) for value in item["free"]],
+                    "seen": [round(value, 1) for value in item["seen"]],
+                    "last": round(item["last"]) if item["last"] is not None else None,
+                    "first": round(item["first"]) if item["first"] is not None else None,
+                }
+                for charger_id, item in self.chargers.items()
+                if item["last"] is not None
+            }
+        }

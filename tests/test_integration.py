@@ -367,3 +367,162 @@ async def test_options_flow(hass: HomeAssistant, dotnl: FakeDotNl) -> None:
     # A followed charger counts all its points when none has the chosen plug.
     free = hass.states.get(entity_id(hass, "sensor", f"{entry.entry_id}_{FAST}_free_points"))
     assert free.state == "2"
+
+
+BATTERY = "sensor.test_car_battery"
+PLUG = "binary_sensor.test_car_plug"
+CAR = "device_tracker.test_car"
+
+
+def car(hass: HomeAssistant, battery: str = "80", plugged: str = "off", where: str = "not_home") -> None:
+    """The made-up car: its battery, plug and tracker."""
+    hass.states.async_set(BATTERY, battery, {"device_class": "battery", "unit_of_measurement": "%"})
+    hass.states.async_set(PLUG, plugged, {"device_class": "plug"})
+    hass.states.async_set(CAR, where, {"source_type": "gps"})
+
+
+async def test_alert_waits_for_a_low_battery(hass: HomeAssistant, dotnl: FakeDotNl) -> None:
+    phone, calls = add_phone(hass)
+    car(hass, battery="80")
+    entry = await setup_entry(
+        hass,
+        chargers=followed(NEAR),
+        notify_devices=[phone],
+        car_battery=BATTERY,
+        battery_below=40,
+        car_plugged=PLUG,
+    )
+    nearby = hass.states.get(entity_id(hass, "sensor", f"{entry.entry_id}_free_nearby"))
+    assert nearby.attributes["battery_below"] == 40
+    await hass.services.async_call(DOMAIN, "set_alert", {"charger_id": NEAR}, blocking=True)
+    dotnl.set(near=1)
+    await tick(hass)
+    assert calls == []
+    # Low, but plugged in: still nothing.
+    car(hass, battery="30", plugged="on")
+    await tick(hass)
+    assert calls == []
+    switch = entity_id(hass, "switch", f"{entry.entry_id}_{NEAR}_alert")
+    assert hass.states.get(switch).state == "on"
+    car(hass, battery="30", plugged="off")
+    await tick(hass)
+    assert len(calls) == 1
+    assert hass.states.get(switch).state == "off"
+
+
+async def test_unknown_battery_does_not_hold_back(hass: HomeAssistant, dotnl: FakeDotNl) -> None:
+    phone, calls = add_phone(hass)
+    car(hass, battery="unavailable")
+    await setup_entry(hass, chargers=followed(NEAR), notify_devices=[phone], car_battery=BATTERY)
+    await hass.services.async_call(DOMAIN, "set_alert", {"charger_id": NEAR}, blocking=True)
+    dotnl.set(near=1)
+    await tick(hass)
+    assert len(calls) == 1
+
+
+async def test_arrival_with_a_low_battery(hass: HomeAssistant, dotnl: FakeDotNl) -> None:
+    phone, calls = add_phone(hass)
+    events = []
+    hass.bus.async_listen(f"{DOMAIN}_arrival", events.append)
+    car(hass, battery="25", where="not_home")
+    await setup_entry(
+        hass, notify_devices=[phone], car_battery=BATTERY, battery_below=40, car_tracker=CAR, maps_app="apple"
+    )
+    hass.states.async_set(CAR, "home", {"source_type": "gps"})
+    await hass.async_block_till_done()
+    assert calls == []
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=61))
+    await hass.async_block_till_done()
+    assert len(calls) == 1
+    data = calls[0].data
+    assert data["title"] == "Battery 25%"
+    # The near charger is full; the fast one has 2 of its 4 points free.
+    assert data["message"] == "Free charger: Teststraat 400, 2 of 4 free (CCS · 150 kW), 400 m from Home."
+    assert data["data"]["actions"][0]["uri"].startswith("https://maps.apple.com/?daddr=")
+    assert events[0].data["charger_id"] == FAST and events[0].data["battery"] == 25
+
+    # Out and back in within half an hour: no second message.
+    hass.states.async_set(CAR, "not_home", {"source_type": "gps"})
+    hass.states.async_set(CAR, "home", {"source_type": "gps"})
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=122))
+    await hass.async_block_till_done()
+    assert len(calls) == 1
+
+
+async def test_arrival_prefers_a_followed_charger(hass: HomeAssistant, dotnl: FakeDotNl) -> None:
+    phone, calls = add_phone(hass)
+    dotnl.set(near=0, fast=2)
+    car(hass, battery="25")
+    await setup_entry(
+        hass, chargers=followed(NEAR), notify_devices=[phone], car_battery=BATTERY, car_tracker=CAR
+    )
+    dotnl.set(near=1, fast=2)
+    hass.states.async_set(CAR, "home", {"source_type": "gps"})
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=61))
+    await hass.async_block_till_done()
+    assert calls[0].data["message"].startswith("Free charger: Teststraat 120, 1 of 2 free")
+
+
+async def test_arrival_with_a_full_battery(hass: HomeAssistant, dotnl: FakeDotNl) -> None:
+    phone, calls = add_phone(hass)
+    car(hass, battery="75")
+    await setup_entry(hass, notify_devices=[phone], car_battery=BATTERY, car_tracker=CAR)
+    hass.states.async_set(CAR, "home", {"source_type": "gps"})
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=61))
+    await hass.async_block_till_done()
+    assert calls == []
+
+
+async def test_learns_when_chargers_are_free(
+    hass: HomeAssistant, dotnl: FakeDotNl, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from custom_components.public_chargers import models
+
+    # Normally two hours of watching per hour of the day; here a few minutes are enough.
+    monkeypatch.setattr(models, "USUAL_MIN_MINUTES", 1)
+    entry = await setup_entry(hass, chargers=followed(NEAR))
+    await tick(hass)
+    nearby = hass.states.get(entity_id(hass, "sensor", f"{entry.entry_id}_free_nearby"))
+    local = dt_util.as_local(dt_util.utcnow())
+    row = 1 if local.weekday() >= 5 else 0
+    near = nearby.attributes["followed"][0]
+    assert near["id"] == NEAR and near["usual"][row][local.hour] == "0"
+    fast = next(item for item in nearby.attributes["chargers"] if item["id"] == FAST)
+    assert fast["usual"][row][local.hour] == "9"
+    # Kept over a reload.
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    nearby = hass.states.get(entity_id(hass, "sensor", f"{entry.entry_id}_free_nearby"))
+    assert nearby.attributes["followed"][0]["usual"][row][local.hour] == "0"
+
+
+async def test_options_flow_car(hass: HomeAssistant, dotnl: FakeDotNl) -> None:
+    car(hass)
+    entry = await setup_entry(hass)
+    base = {
+        "radius": 1000,
+        "connectors": ["IEC_62196_T2"],
+        "min_power": 0,
+        "chargers": [],
+        "nearby_interval": 5,
+        "watch_interval": 1,
+        "keep_alert": False,
+        "maps_app": "google",
+    }
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {**base, "car": {"car_tracker": CAR, "battery_below": 30}}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "tracker_needs_battery"}
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {**base, "car": {"car_battery": BATTERY, "battery_below": 30, "car_tracker": CAR}}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert entry.options["car_battery"] == BATTERY
+    assert entry.options["battery_below"] == 30
+    assert entry.options["car_tracker"] == CAR
+    assert entry.options["car_plugged"] == ""
+    nearby = hass.states.get(entity_id(hass, "sensor", f"{entry.entry_id}_free_nearby"))
+    assert nearby.attributes["battery_below"] == 30

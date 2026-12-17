@@ -17,6 +17,12 @@ CONF_NOTIFY_DEVICES = "notify_devices"
 CONF_NOTIFY_PATH = "notify_open_path"
 CONF_KEEP_ALERT = "keep_alert"
 CONF_MAPS_APP = "maps_app"
+# Options of the car: the section "car" of the options form.
+CONF_CAR = "car"
+CONF_CAR_BATTERY = "car_battery"
+CONF_BATTERY_BELOW = "battery_below"
+CONF_CAR_PLUGGED = "car_plugged"
+CONF_CAR_TRACKER = "car_tracker"
 
 DEFAULT_LOCATION = "zone.home"
 DEFAULT_RADIUS = 1000
@@ -32,6 +38,12 @@ MAX_WATCH_INTERVAL = 15
 MAX_MIN_POWER = 400
 MAPS_APPS = ("google", "apple")
 DEFAULT_MAPS_APP = "google"
+# Percent: with a battery chosen, a message only comes while the battery is below this.
+DEFAULT_BATTERY_BELOW = 40
+# Seconds after the car arrives before the message: the car often sends its battery a moment after its place.
+ARRIVAL_DELAY = 60
+# Minutes: arriving again within this time (a tracker that hops on the edge of the zone) gives no new message.
+ARRIVAL_QUIET = 30
 
 # Chargers in the attributes of the nearby sensor (the closest first).
 MAX_LISTED = 40

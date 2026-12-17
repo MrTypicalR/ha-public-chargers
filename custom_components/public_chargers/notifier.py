@@ -4,6 +4,9 @@ An alert is switched on per charger (the switch, the bell in the card or the set
 charger has a free point, a push message goes to the phones chosen in the options and the event
 public_chargers_charger_free is fired, for your own automations. Then the alert switches itself off,
 unless the option to keep it on is set: then the next message comes after the charger was full again.
+
+With a car battery chosen in the options, the message waits until the battery is below the chosen level, and no
+message comes while the car is plugged in. The alert stays on meanwhile.
 """
 
 from __future__ import annotations
@@ -122,6 +125,7 @@ class Alerts:
         if data is None or not coordinator.last_update_success:
             return
         changed = False
+        allowed = coordinator.car.alerts_allowed()
         for charger_id in sorted(self.armed):
             followed = data.followed.get(charger_id)
             if followed is None or not followed.found:
@@ -131,7 +135,7 @@ class Alerts:
                     self.notified.discard(charger_id)
                     changed = True
                 continue
-            if charger_id in self.notified:
+            if charger_id in self.notified or not allowed:
                 continue
             if self.keep:
                 self.notified.add(charger_id)
@@ -162,30 +166,30 @@ class Alerts:
             },
         )
         if self.device_ids:
-            entry.async_create_task(self.hass, self._async_send(self.message(followed)), "public_chargers_free")
+            entry.async_create_task(self.hass, self.async_send(self.message(followed)), "public_chargers_free")
 
     def message(self, followed: Followed) -> dict[str, Any]:
         """The push message of a charger with a free point."""
         message = free_message(
             followed.address, followed.groups, followed.operator, followed.distance, self.coordinator.place
         )
-        data: dict[str, Any] = {
-            "tag": f"{DOMAIN}_{slugify(followed.id)}",
-            "group": DOMAIN,
-            "actions": [
-                {
-                    "action": "URI",
-                    "title": "Navigate",
-                    "uri": maps_url(followed.latitude, followed.longitude, self.maps_app),
-                }
-            ],
-        }
+        tag = f"{DOMAIN}_{slugify(followed.id)}"
+        return {**message, "data": self.push_data(tag, followed.latitude, followed.longitude)}
+
+    def push_data(self, tag: str, latitude: float | None = None, longitude: float | None = None) -> dict[str, Any]:
+        """The data of a push message: its tag, the Navigate button and the page it opens."""
+        data: dict[str, Any] = {"tag": tag, "group": DOMAIN}
+        if latitude is not None and longitude is not None:
+            data["actions"] = [
+                {"action": "URI", "title": "Navigate", "uri": maps_url(latitude, longitude, self.maps_app)}
+            ]
         if self.open_path:
             data["url"] = self.open_path
             data["clickAction"] = self.open_path
-        return {**message, "data": data}
+        return data
 
-    async def _async_send(self, message: dict[str, Any]) -> None:
+    async def async_send(self, message: dict[str, Any]) -> None:
+        """Send a push message to the chosen phones."""
         for service in notify_services(self.hass, self.device_ids):
             try:
                 await self.hass.services.async_call("notify", service, message, blocking=True)

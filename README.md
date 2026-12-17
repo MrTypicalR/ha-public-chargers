@@ -46,6 +46,14 @@ free, red: all in use, grey: unknown; a ring for the chargers you follow). Tap a
 the map, with its buttons. The map is Home Assistant's own (the one the map card uses, with its tiles); on a version of
 Home Assistant without it, the card shows no map.
 
+A charger that is in use shows since when ("in use since 17:06", from the last change DOT-NL reports). While it runs,
+the integration also learns when each charger is usually free, per hour of the day, weekdays and weekends apart. After
+a few days of watching, a charger in use says "usually free again around 21:00", and a free charger that is often taken
+at this hour says so too. Until then a followed charger says it is still learning.
+
+With more than one place (for example home and your car), buttons under the title switch between them; the place
+chosen in `entry_id` (or else home) comes first.
+
 | Option | Default | |
 | --- | --- | --- |
 | `title` | Chargers | Empty hides it. |
@@ -55,7 +63,8 @@ Home Assistant without it, the card shows no map.
 | `show_followed`, `show_nearby` | true | The two parts of the card. |
 | `show_map` | true | The map. |
 | `map_height` | 180 | Height of the map in pixels (120 to 400). |
-| `entry_id` | | Which place, when there are several. |
+| `entry_id` | | The place shown first, when there are several. |
+| `show_places` | true | With several places, the buttons to switch between them. |
 
 ## Messages
 
@@ -74,6 +83,26 @@ alert on after a message** you get a message every time the charger becomes free
 Every message also fires the event `public_chargers_charger_free` (with `charger_id`, `address`, `available`,
 `total`, `distance` and `config_entry_id`), for your own automations, also without phones chosen.
 
+### With your car
+
+In the options, under **Car**, you can choose sensors of your car (from any car integration):
+
+- **Battery** and **Only when the battery is below** (40% by default): the free-charger messages wait until the
+  battery is below that level. The alert stays on meanwhile, so the message comes as soon as both are true. An unknown
+  battery does not hold a message back.
+- **Plugged in**: a plug or charging sensor. While it is on, no free-charger messages come.
+- **Where the car is**: its tracker. When the place is a zone (like home) and the car arrives there with the battery
+  below the level, you get the nearest free charger (a followed one first) about a minute later:
+
+> **Battery 22%**
+> Free charger: Teststraat 12, 1 of 2 free (Type 2 · 11 kW), 350 m from Home.
+
+with a **Navigate** button, or that nothing is free within the radius. It also fires the event
+`public_chargers_arrival` (with `battery`, `charger_id`, `address`, `available`, `total`, `distance` and
+`config_entry_id`). Arriving again within half an hour gives no second message.
+
+To see the chargers around the car itself wherever it is parked, add a second place with the car's tracker.
+
 ## Installation
 
 1. Add this repository as a custom repository (type Integration) in the Marketplace (HACS), install Public Chargers
@@ -91,6 +120,7 @@ Every message also fires the event `public_chargers_charger_free` (with `charger
 - **Update the chargers nearby every** 5 minutes, and **the chargers you follow every** minute (both can be changed).
 - **Keep the alert on after a message**, **Navigate with** Google Maps or Apple Maps, the phones, and the dashboard
   path to open when you tap the message.
+- **Car** (folded away): battery, the level below which messages come, plug sensor and tracker. See above.
 
 ## Actions
 
@@ -111,7 +141,9 @@ Each takes an optional `config_entry_id` when there is more than one place.
 - Privacy: to find the chargers, the integration asks DOT-NL for the chargers in a box around your place (as big as
   the radius) every few minutes, and in small boxes around the chargers you follow. Nothing else about you is sent;
   the requests carry only the name of this integration. The map in the card loads its tiles the way Home Assistant's
-  map card does.
+  map card does. A place that follows a person or a car sends the box around where they are.
+- What is learned about when chargers are free stays in Home Assistant (in `.storage`, written at most every half
+  hour), for at most 60 chargers per place; a charger not seen for 60 days is forgotten.
 - DOT-NL sends about half a kilobyte per charger, without compression. A radius of 1 km in a city is roughly 50 to
   200 kB every 5 minutes.
 

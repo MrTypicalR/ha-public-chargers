@@ -27,6 +27,13 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
+def with_usual(coordinator: ChargersCoordinator, info: dict[str, Any]) -> dict[str, Any]:
+    """Add when the charger is usually free, once something was learned about it."""
+    if (usual := coordinator.usual.profile(info["id"])) is not None:
+        info["usual"] = usual
+    return info
+
+
 def followed_attributes(coordinator: ChargersCoordinator, followed: Followed) -> dict[str, Any]:
     """A followed charger for the card: also when it is not in the data right now."""
     if followed.charger is not None:
@@ -39,7 +46,7 @@ def followed_attributes(coordinator: ChargersCoordinator, followed: Followed) ->
             "latitude": round(followed.latitude, 6),
             "longitude": round(followed.longitude, 6),
         }
-    return {**info, "found": followed.found, "alert": coordinator.alerts.is_on(followed.id)}
+    return with_usual(coordinator, {**info, "found": followed.found, "alert": coordinator.alerts.is_on(followed.id)})
 
 
 class FreeNearbySensor(PlaceEntity, SensorEntity):
@@ -74,13 +81,15 @@ class FreeNearbySensor(PlaceEntity, SensorEntity):
             info = charger_info(item.charger, item.groups, item.distance, now)
             info.pop("points", None)
             info["followed"] = item.charger.id in followed_ids
-            chargers.append(info)
+            chargers.append(with_usual(coordinator, info))
         return {
             "config_entry_id": coordinator.config_entry.entry_id,
             "place": coordinator.place,
             # The zone, person or tracker in the middle; the card's map puts it there.
             "location": coordinator.location,
             "radius": int(coordinator.radius),
+            # With a car battery chosen: messages only come while the battery is below this.
+            "battery_below": coordinator.car.rule,
             "chargers_nearby": len(data.nearby),
             "free_points": sum(free_points(item.groups) for item in data.nearby),
             "chargers": chargers,

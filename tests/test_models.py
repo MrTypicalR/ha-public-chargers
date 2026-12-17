@@ -212,5 +212,96 @@ class MessageTests(unittest.TestCase):
         self.assertEqual(info["points"][0]["format"], "socket")
 
 
+class ArrivalTests(unittest.TestCase):
+    def test_free_charger(self) -> None:
+        group = models.PointGroup("IEC_62196_T2", "SOCKET", "AC3", 11.0, 1, 2)
+        message = models.arrival_message(22.4, "Home", 1000, "Teststraat 120", (group,), 123)
+        self.assertEqual(message["title"], "Battery 22%")
+        self.assertEqual(
+            message["message"], "Free charger: Teststraat 120, 1 of 2 free (Type 2 · 11 kW), 120 m from Home."
+        )
+
+    def test_nothing_free(self) -> None:
+        message = models.arrival_message(30, "Home", 1000)
+        self.assertEqual(message["message"], "No free charger within 1 km of Home right now.")
+        self.assertEqual(models.radius_text(1500), "1.5 km")
+        self.assertEqual(models.radius_text(800), "800 m")
+
+
+class UsualTests(unittest.TestCase):
+    # A Wednesday and a Saturday, in local time.
+    WEDNESDAY = datetime(2026, 12, 16, 18, 0, tzinfo=UTC)
+    SATURDAY = datetime(2026, 12, 19, 18, 0, tzinfo=UTC)
+
+    def watch(self, usual, start: datetime, minutes: int, free, step: float = 1.0) -> None:
+        for minute in range(minutes):
+            moment = start + timedelta(minutes=minute)
+            usual.record("NL-TST-1", free(moment), moment, step)
+
+    def test_unknown_until_watched_long_enough(self) -> None:
+        usual = models.Usual()
+        self.assertIsNone(usual.profile("NL-TST-1"))
+        self.watch(usual, self.WEDNESDAY, 60, lambda moment: True)
+        weekdays, weekends = usual.profile("NL-TST-1")
+        self.assertEqual(weekdays, "." * 24)
+        self.assertEqual(weekends, "." * 24)
+
+    def test_free_share_per_hour(self) -> None:
+        usual = models.Usual()
+        # Three weekdays at 18:00: free for the first 45 minutes of each hour, then in use.
+        for day in range(3):
+            self.watch(usual, self.WEDNESDAY + timedelta(days=day - 2), 60, lambda moment: moment.minute < 45)
+        weekdays, weekends = usual.profile("NL-TST-1")
+        self.assertEqual(weekdays[18], "7")
+        self.assertEqual(weekdays[17], ".")
+        self.assertEqual(weekends, "." * 24)
+
+    def test_weekends_apart(self) -> None:
+        usual = models.Usual()
+        for day in range(2):
+            self.watch(usual, self.SATURDAY + timedelta(days=day), 60, lambda moment: False, step=1.0)
+            self.watch(usual, self.SATURDAY + timedelta(days=day, minutes=60), 60, lambda moment: False)
+        self.assertEqual(models.usual_hour(self.SATURDAY), 24 + 18)
+        weekdays, weekends = usual.profile("NL-TST-1")
+        self.assertEqual(weekdays, "." * 24)
+        self.assertEqual(weekends[18], "0")
+
+    def test_gap_counts_as_one_step(self) -> None:
+        usual = models.Usual()
+        usual.record("NL-TST-1", True, self.WEDNESDAY, 5)
+        # Home Assistant was off for three hours: the next look counts 5 minutes, not 180.
+        usual.record("NL-TST-1", True, self.WEDNESDAY + timedelta(hours=3), 5)
+        item = usual.chargers["NL-TST-1"]
+        self.assertEqual(item["seen"][18], 5)
+        self.assertEqual(item["seen"][21], 5)
+
+    def test_old_weeks_weigh_less(self) -> None:
+        usual = models.Usual()
+        for day in range(20):
+            self.watch(usual, self.WEDNESDAY + timedelta(weeks=day), 60, lambda moment: False, step=1.0)
+        self.assertLessEqual(usual.chargers["NL-TST-1"]["seen"][18], models.USUAL_CAP_MINUTES)
+
+    def test_kept_and_read_back(self) -> None:
+        usual = models.Usual()
+        for day in range(3):
+            self.watch(usual, self.WEDNESDAY - timedelta(days=day), 60, lambda moment: True)
+        again = models.Usual(usual.as_dict())
+        self.assertEqual(again.profile("NL-TST-1"), usual.profile("NL-TST-1"))
+        # Something that does not fit is left out.
+        broken = models.Usual({"chargers": {"A": {"free": [1], "seen": [1], "last": 1}, "B": "x"}})
+        self.assertEqual(broken.chargers, {})
+        self.assertEqual(models.Usual(None).chargers, {})
+
+    def test_forgets_old_and_too_many(self) -> None:
+        usual = models.Usual()
+        usual.record("OLD", True, self.WEDNESDAY - timedelta(days=90), 5)
+        for number in range(models.USUAL_MAX_CHARGERS + 5):
+            usual.record(f"NL-{number}", True, self.WEDNESDAY + timedelta(seconds=number), 5)
+        usual.prune(self.WEDNESDAY + timedelta(minutes=1))
+        self.assertNotIn("OLD", usual.chargers)
+        self.assertEqual(len(usual.chargers), models.USUAL_MAX_CHARGERS)
+        self.assertNotIn("NL-0", usual.chargers)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

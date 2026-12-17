@@ -15,9 +15,10 @@ from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 
 from .api import DotNlClient
+from .car import CarWatch
 from .config_flow import user_agent
 from .const import CARD_FILENAME, CONF_CHARGERS, DOMAIN, FRONTEND_URL_BASE
-from .coordinator import ChargersConfigEntry, ChargersCoordinator, followed_options
+from .coordinator import ChargersConfigEntry, ChargersCoordinator, followed_options, usual_store
 from .entity import charger_identifier
 from .notifier import Alerts, alert_store
 from .services import async_setup_services
@@ -45,11 +46,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ChargersConfigEntry) -> 
     client = DotNlClient(async_get_clientsession(hass), user_agent(str(integration.version or "")))
     coordinator = ChargersCoordinator(hass, entry, client)
     coordinator.alerts = Alerts(hass, coordinator)
+    coordinator.car = CarWatch(hass, coordinator)
+    await coordinator.async_load_usual()
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
 
     _remove_old_chargers(hass, entry)
-    for stop in await coordinator.alerts.async_setup():
+    for stop in [*await coordinator.alerts.async_setup(), *coordinator.car.setup()]:
         entry.async_on_unload(stop)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
@@ -79,9 +82,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: ChargersConfigEntry) ->
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Remove what was kept of the alerts."""
+    """Remove what was kept of the alerts, and what was learned about the chargers."""
     await alert_store(hass, entry.entry_id).async_remove()
     hass.data.get(f"{DOMAIN}_stores", {}).pop(entry.entry_id, None)
+    await usual_store(hass, entry.entry_id).async_remove()
+    hass.data.get(f"{DOMAIN}_usual_stores", {}).pop(entry.entry_id, None)
 
 
 async def async_remove_config_entry_device(
