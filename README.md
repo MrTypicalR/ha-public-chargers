@@ -41,6 +41,11 @@ It shows the chargers you follow and the chargers nearby, each with how many poi
 distance and operator. Tap the star to follow a charger, the bell to get a message when it is free, and the route
 button to navigate there. "Only free" hides the chargers without a free point.
 
+On top is a small map: your place with the radius, and a dot for every charger with the number of free points (green:
+free, red: all in use, grey: unknown; a ring for the chargers you follow). Tap a dot to see that charger right under
+the map, with its buttons. The map is Home Assistant's own (the one the map card uses, with its tiles); on a version of
+Home Assistant without it, the card shows no map.
+
 | Option | Default | |
 | --- | --- | --- |
 | `title` | Chargers | Empty hides it. |
@@ -48,6 +53,8 @@ button to navigate there. "Only free" hides the chargers without a free point.
 | `only_free` | false | Start with only the free chargers nearby. |
 | `maps` | google | `google` or `apple`: the app the route opens in. |
 | `show_followed`, `show_nearby` | true | The two parts of the card. |
+| `show_map` | true | The map. |
+| `map_height` | 180 | Height of the map in pixels (120 to 400). |
 | `entry_id` | | Which place, when there are several. |
 
 ## Messages
@@ -103,7 +110,8 @@ Each takes an optional `config_entry_id` when there is more than one place.
 - Free means free right now. Someone else may take the point before you get there.
 - Privacy: to find the chargers, the integration asks DOT-NL for the chargers in a box around your place (as big as
   the radius) every few minutes, and in small boxes around the chargers you follow. Nothing else about you is sent;
-  the requests carry only the name of this integration.
+  the requests carry only the name of this integration. The map in the card loads its tiles the way Home Assistant's
+  map card does.
 - DOT-NL sends about half a kilobyte per charger, without compression. A radius of 1 km in a city is roughly 50 to
   200 kB every 5 minutes.
 

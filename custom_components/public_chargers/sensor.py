@@ -78,6 +78,8 @@ class FreeNearbySensor(PlaceEntity, SensorEntity):
         return {
             "config_entry_id": coordinator.config_entry.entry_id,
             "place": coordinator.place,
+            # The zone, person or tracker in the middle; the card's map puts it there.
+            "location": coordinator.location,
             "radius": int(coordinator.radius),
             "chargers_nearby": len(data.nearby),
             "free_points": sum(free_points(item.groups) for item in data.nearby),

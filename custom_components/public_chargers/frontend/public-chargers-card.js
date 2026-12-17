@@ -10,11 +10,17 @@
  *   only_free: false       (optional) start with only the free chargers nearby
  *   maps: google | apple   (optional) the app the route opens in
  *   show_followed, show_nearby: true | false
+ *   show_map: true         (optional) a small map of the chargers nearby; tap a dot to see that charger
+ *   map_height: 180        (optional) height of the map in pixels
  *   entry_id: ...          (optional) which place, when there are several
+ *
+ * The map is Home Assistant's own map (ha-map, with its own tiles), loaded the way the map card loads it. On a
+ * version of Home Assistant without it the card simply shows no map.
  */
 
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 const DOMAIN = 'public_chargers';
+const MAP_ZOOM = 17;
 
 const STRINGS = {
   en: {
@@ -48,12 +54,15 @@ const STRINGS = {
     not_found: 'Public Chargers was not found. Add the Public Chargers integration first.',
     unavailable: 'DOT-NL cannot be reached right now.',
     source: 'Data: NDW DOT-NL',
+    map_label: 'Map of the chargers nearby',
     cfg_title: 'Title',
     cfg_max_items: 'Chargers nearby',
     cfg_only_free: 'Only free chargers',
     cfg_maps: 'Route with',
     cfg_show_followed: 'Followed chargers',
     cfg_show_nearby: 'Chargers nearby',
+    cfg_show_map: 'Map',
+    cfg_map_height: 'Map height (px)',
     cfg_entry_id: 'Place',
   },
   nl: {
@@ -87,12 +96,15 @@ const STRINGS = {
     not_found: 'Public Chargers is niet gevonden. Voeg eerst de integratie Public Chargers toe.',
     unavailable: 'DOT-NL is nu niet bereikbaar.',
     source: 'Gegevens: NDW DOT-NL',
+    map_label: 'Kaart van de laadpalen in de buurt',
     cfg_title: 'Titel',
     cfg_max_items: 'Laadpalen in de buurt',
     cfg_only_free: 'Alleen vrije laadpalen',
     cfg_maps: 'Route met',
     cfg_show_followed: 'Gevolgde laadpalen',
     cfg_show_nearby: 'Laadpalen in de buurt',
+    cfg_show_map: 'Kaart',
+    cfg_map_height: 'Hoogte van de kaart (px)',
     cfg_entry_id: 'Plek',
   },
 };
@@ -116,6 +128,32 @@ function mapsUrl(lat, lon, app) {
   return app === 'apple'
     ? `https://maps.apple.com/?daddr=${la},${lo}&dirflg=d`
     : `https://www.google.com/maps/dir/?api=1&destination=${la},${lo}&travelmode=driving`;
+}
+
+function place(lat, lon) {
+  const la = Number(lat);
+  const lo = Number(lon);
+  return lat !== null && lat !== undefined && lon !== null && lon !== undefined && Number.isFinite(la) && Number.isFinite(lo)
+    ? [la, lo]
+    : null;
+}
+
+/*
+ * Home Assistant's map element is loaded with the map card. Creating a map card (it is thrown away) loads it; the
+ * card then only uses ha-map when it can draw locations of its own (editableLocations).
+ */
+let haMapReady;
+function loadHaMap() {
+  haMapReady ??= (async () => {
+    if (!customElements.get('ha-map')) {
+      const helpers = await window.loadCardHelpers?.();
+      helpers?.createCardElement({ type: 'map', entities: ['zone.home'] });
+      await Promise.race([customElements.whenDefined('ha-map'), new Promise((resolve) => setTimeout(resolve, 15000))]);
+    }
+    const HaMap = customElements.get('ha-map');
+    return Boolean(HaMap?.elementProperties?.has?.('editableLocations'));
+  })().catch(() => false);
+  return haMapReady;
 }
 
 class Fmt {
@@ -158,6 +196,12 @@ const CSS = `
   :host { display: block; }
   ha-card { overflow: hidden; }
   .wrap { padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+  .top, .rest { display: contents; }
+  .map-box { border-radius: 12px; overflow: hidden; isolation: isolate; position: relative; z-index: 0;
+    background: color-mix(in srgb, var(--primary-text-color) 6%, transparent); }
+  .map-box[hidden] { display: none; }
+  .map-box ha-map { display: block; }
+  .picked .row { box-shadow: inset 0 0 0 2px var(--primary-color); }
   .head { display: flex; align-items: center; gap: 12px; }
   .logo { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; flex: none;
     background: color-mix(in srgb, var(--success-color, #43a047) 16%, transparent); color: var(--success-color, #43a047); }
@@ -206,12 +250,19 @@ class PublicChargersCard extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: 'open' });
-    this.shadowRoot.innerHTML = `<style>${CSS}</style><div class="main"></div>`;
-    this._main = this.shadowRoot.querySelector('.main');
+    // The map stays put while the rest is redrawn: moving it would start it over.
+    this.shadowRoot.innerHTML = `<style>${CSS}</style>
+      <ha-card><div class="wrap"><div class="top"></div><div class="map-box" role="region" hidden></div><div class="rest"></div></div></ha-card>`;
+    this._top = this.shadowRoot.querySelector('.top');
+    this._mapBox = this.shadowRoot.querySelector('.map-box');
+    this._rest = this.shadowRoot.querySelector('.rest');
     this._pending = new Set();
     this._shown = 0;
     this._onlyFree = null;
     this._signature = '';
+    this._selected = null;
+    this._mapOk = undefined;
+    this._markerEls = new Map();
     this.shadowRoot.addEventListener('click', (event) => this._onClick(event));
   }
 
@@ -245,6 +296,14 @@ class PublicChargersCard extends HTMLElement {
             { name: 'show_nearby', default: true, selector: { boolean: {} } },
           ],
         },
+        {
+          type: 'grid',
+          name: '',
+          schema: [
+            { name: 'show_map', default: true, selector: { boolean: {} } },
+            { name: 'map_height', default: 180, selector: { number: { min: 120, max: 400, step: 10, mode: 'box' } } },
+          ],
+        },
         { name: 'entry_id', selector: { config_entry: { integration: DOMAIN } } },
       ],
       computeLabel: (schema) => t[`cfg_${schema.name}`] || schema.name,
@@ -252,10 +311,14 @@ class PublicChargersCard extends HTMLElement {
   }
 
   setConfig(config) {
-    this._config = { max_items: 8, only_free: false, maps: 'google', show_followed: true, show_nearby: true, ...(config || {}) };
+    this._config = {
+      max_items: 8, only_free: false, maps: 'google', show_followed: true, show_nearby: true, show_map: true, map_height: 180,
+      ...(config || {}),
+    };
     this._onlyFree = null;
     this._shown = 0;
     this._signature = '';
+    this._fitKey = '';
     this._render();
   }
 
@@ -277,7 +340,11 @@ class PublicChargersCard extends HTMLElement {
   }
 
   getCardSize() {
-    return 6;
+    return this._config?.show_map === false ? 6 : 6 + Math.ceil(this._mapHeight() / 50);
+  }
+
+  _mapHeight() {
+    return Math.min(400, Math.max(120, Number(this._config?.map_height) || 180));
   }
 
   getGridOptions() {
@@ -301,7 +368,10 @@ class PublicChargersCard extends HTMLElement {
   _render(force = false) {
     if (!this._hass || !this._config) return;
     const state = this._find();
-    const signature = JSON.stringify([this._hass.locale, this._config, state?.last_updated, state?.state, [...this._pending], this._shown, this._onlyFree]);
+    const signature = JSON.stringify([
+      this._hass.locale, this._hass.themes?.darkMode, this._config, state?.last_updated, state?.state, [...this._pending],
+      this._shown, this._onlyFree, this._selected, this._mapOk,
+    ]);
     if (!force && signature === this._signature) return;
     this._signature = signature;
 
@@ -309,7 +379,9 @@ class PublicChargersCard extends HTMLElement {
     const t = fmt.t;
     this._fmt = fmt;
     if (!state) {
-      this._main.innerHTML = `<ha-card><div class="wrap"><div class="empty">${esc(t.not_found)}</div></div></ha-card>`;
+      this._top.innerHTML = `<div class="empty">${esc(t.not_found)}</div>`;
+      this._rest.innerHTML = '';
+      this._hideMap();
       return;
     }
     const attrs = state.attributes || {};
@@ -317,14 +389,31 @@ class PublicChargersCard extends HTMLElement {
     const followed = Array.isArray(attrs.followed) ? attrs.followed : [];
     const nearby = Array.isArray(attrs.chargers) ? attrs.chargers : [];
     this._chargers = new Map([...nearby, ...followed].map((item) => [item.id, item]));
+    const followedIds = new Set(followed.map((item) => item.id));
+    if (this._selected && !this._chargers.has(this._selected)) this._selected = null;
     const title = this._config.title ?? t.title;
     const refreshing = this._pending.has('refresh');
     const subtitle = state.state === 'unavailable'
       ? ''
       : fill(t.subtitle, { free: state.state, radius: fmt.distance(attrs.radius), place: attrs.place || '' });
 
+    this._top.innerHTML = `
+      <div class="head">
+        <div class="logo"><ha-icon icon="mdi:ev-station"></ha-icon></div>
+        <div class="head-text">
+          ${title ? `<div class="title">${esc(title)}</div>` : ''}
+          ${subtitle ? `<div class="sub">${esc(subtitle)}</div>` : ''}
+        </div>
+        <button class="icon-btn ${refreshing ? 'spin' : ''}" data-act="refresh" title="${esc(t.refresh)}" aria-label="${esc(t.refresh)}" ${refreshing ? 'disabled' : ''}>
+          <ha-icon icon="mdi:refresh"></ha-icon>
+        </button>
+      </div>`;
+
     const sections = [];
     if (state.state === 'unavailable') sections.push(`<div class="notice">${esc(t.unavailable)}</div>`);
+    // The charger tapped on the map, right under it.
+    const picked = this._selected ? this._chargers.get(this._selected) : null;
+    if (picked) sections.push(`<div class="list picked">${this._row(picked, followedIds.has(picked.id))}</div>`);
     if (this._config.show_followed && followed.length) {
       sections.push(`
         <div class="section-head"><div class="section-title">${esc(t.followed)}</div></div>
@@ -332,24 +421,163 @@ class PublicChargersCard extends HTMLElement {
     }
     if (this._config.show_nearby) sections.push(this._nearbySection(nearby, attrs));
     const updated = attrs.nearby_updated ? fill(t.updated, { time: fmt.ago(attrs.nearby_updated) }) : '';
+    sections.push(`<div class="source">${esc([updated, t.source].filter(Boolean).join(' · '))}</div>`);
+    this._rest.innerHTML = sections.join('');
 
-    this._main.innerHTML = `
-      <ha-card>
-        <div class="wrap">
-          <div class="head">
-            <div class="logo"><ha-icon icon="mdi:ev-station"></ha-icon></div>
-            <div class="head-text">
-              ${title ? `<div class="title">${esc(title)}</div>` : ''}
-              ${subtitle ? `<div class="sub">${esc(subtitle)}</div>` : ''}
-            </div>
-            <button class="icon-btn ${refreshing ? 'spin' : ''}" data-act="refresh" title="${esc(t.refresh)}" aria-label="${esc(t.refresh)}" ${refreshing ? 'disabled' : ''}>
-              <ha-icon icon="mdi:refresh"></ha-icon>
-            </button>
-          </div>
-          ${sections.join('')}
-          <div class="source">${esc([updated, t.source].filter(Boolean).join(' · '))}</div>
-        </div>
-      </ha-card>`;
+    if (this._config.show_map === false || state.state === 'unavailable') this._hideMap();
+    else this._drawMap(attrs, nearby, followed, followedIds);
+  }
+
+  /* ---- The map ---- */
+
+  _hideMap() {
+    this._mapBox.hidden = true;
+    if (this._map) {
+      this._map.remove();
+      this._map = undefined;
+      this._fitKey = '';
+    }
+  }
+
+  _center(attrs) {
+    const hass = this._hass;
+    const where = attrs.location ? hass.states[attrs.location] : undefined;
+    return place(where?.attributes?.latitude, where?.attributes?.longitude)
+      || place(hass.config?.latitude, hass.config?.longitude);
+  }
+
+  _drawMap(attrs, nearby, followed, followedIds) {
+    if (this._mapOk === undefined) {
+      this._mapOk = null;
+      loadHaMap().then((ok) => {
+        this._mapOk = ok;
+        this._render(true);
+      });
+    }
+    const center = this._center(attrs);
+    if (!this._mapOk || !center) {
+      this._hideMap();
+      return;
+    }
+    if (!this._map) {
+      const map = document.createElement('ha-map');
+      map.addEventListener('editable-location-clicked', (event) => this._onMarker(event.detail?.id));
+      map.addEventListener('map-clicked', () => {
+        // A tap on a dot can reach the map too; only a tap next to the dots closes the charger.
+        if (Date.now() - (this._markerAt || 0) > 600 && this._selected) {
+          this._selected = null;
+          this._render(true);
+        }
+      });
+      // Fit once the map is there; Home Assistant's own first fit leaves a wide margin.
+      map.addEventListener('editing-available-changed', () => setTimeout(() => this._fit(), 0));
+      this._mapBox.append(map);
+      this._map = map;
+    }
+    this._mapBox.hidden = false;
+    this._mapBox.setAttribute('aria-label', this._fmt.t.map_label);
+    this._map.style.height = `${this._mapHeight()}px`;
+
+    const t = this._fmt.t;
+    const styles = getComputedStyle(this);
+    const circle = styles.getPropertyValue('--primary-color').trim() || '#03a9f4';
+    const radius = Math.max(50, Number(attrs.radius) || 1000);
+    const locations = [{
+      id: 'place',
+      location: center,
+      radius,
+      element: this._placeEl(),
+      elementSize: [24, 24],
+      title: attrs.place || t.title,
+      color: circle,
+      locationEditable: false,
+      radiusEditable: false,
+    }];
+    const seen = new Set();
+    for (const item of [...nearby, ...followed.filter((one) => !nearby.some((near) => near.id === one.id))]) {
+      const where = place(item.latitude, item.longitude);
+      if (!where || seen.has(item.id)) continue;
+      seen.add(item.id);
+      const isFollowed = followedIds.has(item.id) || Boolean(item.followed);
+      const size = isFollowed ? 26 : 22;
+      locations.push({
+        id: `c:${item.id}`,
+        location: where,
+        element: this._chargerEl(item, isFollowed),
+        elementSize: [size, size],
+        title: this._markerTitle(this._chargers.get(item.id) || item),
+        locationEditable: false,
+        radiusEditable: false,
+        activatable: true,
+        // The circle is fitted; only a followed charger further away widens the view.
+        fit: isFollowed,
+      });
+    }
+    for (const id of [...this._markerEls.keys()]) if (!seen.has(id)) this._markerEls.delete(id);
+    this._map.editableLocations = locations;
+
+    const key = JSON.stringify([center, radius, this._mapHeight()]);
+    if (key !== this._fitKey) {
+      this._fitKey = key;
+      this._fit();
+    }
+  }
+
+  _fit() {
+    // Before the map is there this does nothing; the map then calls it again (editing-available-changed).
+    this._map?.fitMap?.({ pad: 0.06, zoom: MAP_ZOOM });
+  }
+
+  _placeEl() {
+    if (!this._placeElement) {
+      const el = document.createElement('div');
+      el.innerHTML = `<div style="width:100%;height:100%;box-sizing:border-box;border-radius:50%;display:grid;place-items:center;
+        background:var(--primary-color);color:var(--text-primary-color, #fff);border:2px solid var(--card-background-color, #fff);
+        box-shadow:0 1px 3px rgba(0,0,0,.35);--mdc-icon-size:14px"><ha-icon icon="mdi:home"></ha-icon></div>`;
+      this._placeElement = el;
+    }
+    return this._placeElement;
+  }
+
+  /* A dot with the number of free points: green with points free, red when all are in use, grey when unknown. */
+  _chargerEl(item, isFollowed) {
+    let el = this._markerEls.get(item.id);
+    if (!el) {
+      el = document.createElement('div');
+      el.append(document.createElement('div'));
+      this._markerEls.set(item.id, el);
+    }
+    const found = item.found !== false;
+    const free = Number(item.available) || 0;
+    const fillColor = !found ? 'var(--disabled-color, #9e9e9e)' : free > 0 ? 'var(--success-color, #43a047)' : 'var(--error-color, #db4437)';
+    const ring = isFollowed ? 'var(--primary-color)' : 'var(--card-background-color, #fff)';
+    const selected = this._selected === item.id;
+    // The engine sizes and moves the outer element; the look is on the inner one.
+    el.firstChild.style.cssText = `width:100%;height:100%;box-sizing:border-box;border-radius:50%;display:grid;place-items:center;
+      background:${fillColor};color:#fff;font:700 12px/1 var(--ha-font-family-body, Roboto, sans-serif);
+      border:${isFollowed ? 3 : 2}px solid ${ring};box-shadow:0 1px 3px rgba(0,0,0,.4);opacity:${item.stale ? 0.55 : 1};
+      ${selected ? 'outline:3px solid var(--primary-color);outline-offset:2px;' : ''}`;
+    el.firstChild.textContent = found ? String(free) : '?';
+    return el;
+  }
+
+  _markerTitle(item) {
+    const fmt = this._fmt;
+    const t = fmt.t;
+    const address = item.address || item.id;
+    if (item.found === false) return `${address} · ${t.unknown}`;
+    const free = Number(item.available) || 0;
+    const parts = [address, `${free}/${Number(item.total) || 0} ${free > 0 ? t.free : t.busy}`];
+    if (item.distance !== null && item.distance !== undefined) parts.push(fmt.distance(item.distance));
+    return parts.join(' · ');
+  }
+
+  _onMarker(id) {
+    if (!id || !id.startsWith('c:')) return;
+    this._markerAt = Date.now();
+    const chargerId = id.slice(2);
+    this._selected = this._selected === chargerId ? null : chargerId;
+    this._render(true);
   }
 
   _nearbySection(nearby, attrs) {

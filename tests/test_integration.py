@@ -145,6 +145,7 @@ async def test_nearby(hass: HomeAssistant, dotnl: FakeDotNl) -> None:
     assert chargers[0]["distance"] == 120
     assert chargers[1]["plugs"] == ["CCS"] and chargers[1]["dc"] is True
     assert nearby.attributes["free_points"] == 2
+    assert nearby.attributes["location"] == "zone.home"
     nearest = hass.states.get(entity_id(hass, "sensor", f"{entry.entry_id}_nearest_free"))
     assert nearest.state == "Teststraat 400"
     assert nearest.attributes["distance"] == 400
