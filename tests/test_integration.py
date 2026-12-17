@@ -443,7 +443,9 @@ async def test_arrival_with_a_low_battery(hass: HomeAssistant, dotnl: FakeDotNl)
 
     # Out and back in within half an hour: no second message.
     hass.states.async_set(CAR, "not_home", {"source_type": "gps"})
+    await hass.async_block_till_done()
     hass.states.async_set(CAR, "home", {"source_type": "gps"})
+    await hass.async_block_till_done()
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=122))
     await hass.async_block_till_done()
     assert len(calls) == 1
@@ -458,8 +460,10 @@ async def test_arrival_prefers_a_followed_charger(hass: HomeAssistant, dotnl: Fa
     )
     dotnl.set(near=1, fast=2)
     hass.states.async_set(CAR, "home", {"source_type": "gps"})
+    await hass.async_block_till_done()
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=61))
     await hass.async_block_till_done()
+    assert len(calls) == 1
     assert calls[0].data["message"].startswith("Free charger: Teststraat 120, 1 of 2 free")
 
 
@@ -468,6 +472,7 @@ async def test_arrival_with_a_full_battery(hass: HomeAssistant, dotnl: FakeDotNl
     car(hass, battery="75")
     await setup_entry(hass, notify_devices=[phone], car_battery=BATTERY, car_tracker=CAR)
     hass.states.async_set(CAR, "home", {"source_type": "gps"})
+    await hass.async_block_till_done()
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=61))
     await hass.async_block_till_done()
     assert calls == []
