@@ -1,0 +1,139 @@
+<!doctype html>
+<!--
+  Preview of the Public Chargers card with made-up data, outside Home Assistant.
+  Serve the repository folder and open /tests/card-preview.html. ha-card and ha-icon are simple stand-ins.
+-->
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<title>Public Chargers card preview</title>
+<style>
+  :root {
+    --primary-color: #03a9f4; --accent-color: #ff9800; --text-primary-color: #fff;
+    --primary-text-color: #212121; --secondary-text-color: #727272; --primary-background-color: #fafafa;
+    --card-background-color: #fff; --secondary-background-color: #e5e5e5; --divider-color: rgba(0, 0, 0, 0.12);
+    --error-color: #db4437; --warning-color: #ffa600; --success-color: #43a047; --disabled-text-color: #bdbdbd;
+  }
+  body.dark {
+    --primary-text-color: #e1e1e1; --secondary-text-color: #9b9b9b; --primary-background-color: #111;
+    --card-background-color: #1c1c1c; --secondary-background-color: #282828; --divider-color: rgba(225, 225, 225, 0.12);
+    --disabled-text-color: #6f6f6f;
+  }
+  body { margin: 0; padding: 16px; font-family: Roboto, system-ui, sans-serif; background: var(--primary-background-color); }
+  .bar { display: flex; gap: 8px; margin-bottom: 12px; }
+  .grid { display: grid; grid-template-columns: 380px 1fr; gap: 16px; align-items: start; }
+  #toast { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); background: #323232; color: #fff; padding: 12px 16px;
+    border-radius: 8px; font-size: 14px; display: none; }
+</style>
+</head>
+<body>
+<div class="bar">
+  <button id="theme">Light / dark</button>
+  <button id="lang">nl / en</button>
+  <button id="empty">Empty / full</button>
+</div>
+<div class="grid">
+  <public-chargers-card id="narrow"></public-chargers-card>
+  <public-chargers-card id="wide"></public-chargers-card>
+</div>
+<div id="toast"></div>
+
+<script>
+  customElements.define('ha-card', class extends HTMLElement {
+    constructor() {
+      super();
+      this.attachShadow({ mode: 'open' }).innerHTML =
+        '<style>:host{display:block;background:var(--card-background-color);border-radius:12px;' +
+        'box-shadow:0 0 0 1px var(--divider-color);color:var(--primary-text-color)}</style><slot></slot>';
+    }
+  });
+  customElements.define('ha-icon', class extends HTMLElement {
+    connectedCallback() {
+      Object.assign(this.style, { display: 'inline-block', width: 'var(--mdc-icon-size, 24px)', height: 'var(--mdc-icon-size, 24px)',
+        borderRadius: '30%', background: 'currentColor', opacity: '0.4' });
+    }
+  });
+</script>
+<script src="../custom_components/public_chargers/frontend/public-chargers-card.js"></script>
+<script>
+  const iso = (minutesAgo) => new Date(Date.now() - minutesAgo * 60000).toISOString();
+  const charger = (id, address, available, total, distance, extra = {}) => ({
+    id, address, available, total, distance, operator: 'Test Energy', power_kw: 11, plugs: ['Type 2'], dc: false,
+    updated: iso(20), stale: false, latitude: 52.09 + distance / 111000, longitude: 5.12, ...extra,
+  });
+  let nearby = [
+    charger('NL-TST-1', 'Teststraat 12', 0, 2, 120, { followed: true }),
+    charger('NL-TST-2', 'Voorbeeldlaan 3', 1, 2, 240, { operator: 'Example Charging', power_kw: 22 }),
+    charger('NL-TST-3', 'Proefplein 1', 3, 8, 410, { operator: 'Sample Power', plugs: ['CCS', 'Type 2'], dc: true, power_kw: 150 }),
+    charger('NL-TST-4', 'Kade 45', 0, 2, 560, { stale: true, updated: iso(60 * 24 * 40) }),
+    charger('NL-TST-5', 'Molenweg 8', 2, 2, 700),
+    charger('NL-TST-6', 'Stationsstraat 101', 0, 4, 820, { operator: 'Example Charging' }),
+    charger('NL-TST-7', 'Parkweg 2', 1, 2, 880),
+    charger('NL-TST-8', 'Dorpsstraat 77', 0, 2, 930),
+    charger('NL-TST-9', 'Lindelaan 5', 1, 2, 960),
+    charger('NL-TST-10', 'Beukenhof 9', 2, 2, 990),
+  ];
+  let followed = [
+    { ...charger('NL-TST-1', 'Teststraat 12', 0, 2, 120), found: true, alert: true,
+      points: [{ connector: 'IEC_62196_T2', name: 'Type 2', format: 'socket', dc: false, power_kw: 11, available: 0, total: 2 }] },
+    { id: 'NL-TST-99', address: 'Oude Haven 4', operator: 'Test Energy', latitude: 52.1, longitude: 5.13, found: false, alert: false },
+  ];
+  const full = { nearby, followed };
+  let lang = 'nl';
+  let empty = false;
+
+  function hass() {
+    const list = empty ? [] : nearby;
+    return {
+      locale: { language: lang },
+      language: lang,
+      entities: {
+        'sensor.thuis_free_chargers_nearby': { entity_id: 'sensor.thuis_free_chargers_nearby', platform: 'public_chargers', translation_key: 'free_nearby' },
+      },
+      states: {
+        'sensor.thuis_free_chargers_nearby': {
+          entity_id: 'sensor.thuis_free_chargers_nearby',
+          state: String(list.filter((item) => item.available > 0).length),
+          last_updated: String(Math.random()),
+          attributes: {
+            config_entry_id: 'entry-1', place: lang === 'nl' ? 'Thuis' : 'Home', radius: 1000, chargers: list,
+            followed: empty ? [] : followed, nearby_updated: iso(3), updated: iso(0),
+          },
+        },
+      },
+      async callService(domain, service, data) {
+        console.log('callService', domain, service, JSON.stringify(data));
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        if (service === 'follow') {
+          const item = nearby.find((x) => x.id === data.charger_id);
+          item.followed = true;
+          followed = [...followed, { ...item, found: true, alert: false }];
+        } else if (service === 'unfollow') {
+          followed = followed.filter((x) => x.id !== data.charger_id);
+          nearby = nearby.map((x) => (x.id === data.charger_id ? { ...x, followed: false } : x));
+        } else if (service === 'set_alert') {
+          followed = followed.map((x) => (x.id === data.charger_id ? { ...x, alert: data.on } : x));
+        }
+        update();
+      },
+    };
+  }
+  function update() {
+    for (const card of document.querySelectorAll('public-chargers-card')) card.hass = hass();
+  }
+  document.addEventListener('hass-notification', (event) => {
+    const toast = document.getElementById('toast');
+    toast.textContent = event.detail.message;
+    toast.style.display = 'block';
+    clearTimeout(window.toastTimer);
+    window.toastTimer = setTimeout(() => (toast.style.display = 'none'), 3000);
+  });
+  document.getElementById('theme').onclick = () => document.body.classList.toggle('dark');
+  document.getElementById('lang').onclick = () => { lang = lang === 'nl' ? 'en' : 'nl'; update(); };
+  document.getElementById('empty').onclick = () => { empty = !empty; update(); };
+  document.getElementById('narrow').setConfig({ maps: 'apple' });
+  document.getElementById('wide').setConfig({ title: 'Laadpalen bij huis', max_items: 4, only_free: true });
+  update();
+</script>
+</body>
+</html>

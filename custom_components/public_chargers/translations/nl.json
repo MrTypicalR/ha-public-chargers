@@ -1,0 +1,167 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Laadpalen in de buurt",
+        "description": "Kies de plek waar je omheen wilt kijken: je huis, een andere zone, of een persoon of telefoon (dan volgt de lijst waar die is). De live gegevens komen van het open dataplatform DOT-NL van NDW en gaan over openbare laadpalen in Nederland.",
+        "data": {
+          "location": "Plek",
+          "radius": "Straal"
+        },
+        "data_description": {
+          "location": "Een zone, een persoon of een device tracker met een GPS-locatie.",
+          "radius": "Hoe ver om de plek heen, in meters."
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "DOT-NL is niet bereikbaar. Probeer het zo nog eens.",
+      "no_location": "Deze entiteit heeft nu geen locatie. Kies een zone, of een persoon of telefoon met GPS."
+    },
+    "abort": {
+      "already_configured": "Deze plek is al toegevoegd."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Laadpalen",
+        "description": "De lijst laadpalen toont eerst de palen die je volgt en daarna de palen in de buurt, de dichtstbijzijnde eerst, met hoeveel punten nu vrij zijn. Een gevolgde laadpaal krijgt eigen sensoren en een schakelaar voor een melding als hij vrij is.",
+        "data": {
+          "radius": "Straal",
+          "connectors": "Stekkers",
+          "min_power": "Minimaal vermogen",
+          "chargers": "Laadpalen die je volgt",
+          "nearby_interval": "Laadpalen in de buurt bijwerken elke",
+          "watch_interval": "Gevolgde laadpalen bijwerken elke",
+          "keep_alert": "Melding aan laten na een bericht",
+          "maps_app": "Navigeren met",
+          "notify_devices": "Meldingen sturen naar",
+          "notify_open_path": "Openen bij tikken op de melding"
+        },
+        "data_description": {
+          "radius": "Hoe ver om de plek heen, in meters.",
+          "connectors": "Alleen punten met deze stekkers tellen mee. Leeg is elke stekker. Type 2 en CCS passen op bijna elke auto die in Europa verkocht wordt.",
+          "min_power": "Alleen punten met minstens dit vermogen, in kW. 0 toont alles.",
+          "chargers": "Kies er hoogstens 10. Je kunt een laadpaal ook volgen met de ster in de kaart.",
+          "keep_alert": "Uit: de melding zet zichzelf uit na het bericht. Aan: je krijgt elke keer een bericht als de laadpaal weer vrij komt.",
+          "maps_app": "De knop Navigate in de melding opent deze app.",
+          "notify_devices": "Telefoons met de Home Assistant-app.",
+          "notify_open_path": "Een dashboardpad, bijvoorbeeld /lovelace/laadpalen. Leeg opent de app."
+        }
+      }
+    },
+    "error": {
+      "too_many": "Volg hoogstens 10 laadpalen per plek."
+    }
+  },
+  "selector": {
+    "maps_app": {
+      "options": {
+        "google": "Google Maps",
+        "apple": "Apple Kaarten"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "free_nearby": {
+        "name": "Vrije laadpalen in de buurt"
+      },
+      "nearest_free": {
+        "name": "Dichtstbijzijnde vrije laadpaal"
+      },
+      "free_points": {
+        "name": "Vrije punten"
+      }
+    },
+    "binary_sensor": {
+      "free": {
+        "name": "Vrij"
+      }
+    },
+    "switch": {
+      "alert": {
+        "name": "Melding als vrij"
+      }
+    }
+  },
+  "services": {
+    "follow": {
+      "name": "Laadpaal volgen",
+      "description": "Volgt een laadpaal uit de lijst in de buurt: hij krijgt eigen sensoren en een meldingsschakelaar.",
+      "fields": {
+        "charger_id": {
+          "name": "Laadpaal",
+          "description": "De id van de laadpaal, zoals in de attributen van Vrije laadpalen in de buurt."
+        },
+        "config_entry_id": {
+          "name": "Plek",
+          "description": "Alleen nodig als er meer dan één plek is."
+        }
+      }
+    },
+    "unfollow": {
+      "name": "Laadpaal niet meer volgen",
+      "description": "Haalt een gevolgde laadpaal weg, met zijn sensoren en melding.",
+      "fields": {
+        "charger_id": {
+          "name": "Laadpaal",
+          "description": "De id van de laadpaal."
+        },
+        "config_entry_id": {
+          "name": "Plek",
+          "description": "Alleen nodig als er meer dan één plek is."
+        }
+      }
+    },
+    "set_alert": {
+      "name": "Melding als vrij",
+      "description": "Zet de melding voor een gevolgde laadpaal aan of uit. Is hij al vrij, dan komt de melding meteen.",
+      "fields": {
+        "charger_id": {
+          "name": "Laadpaal",
+          "description": "De id van een laadpaal die je volgt."
+        },
+        "on": {
+          "name": "Aan",
+          "description": "Aan of uit."
+        },
+        "config_entry_id": {
+          "name": "Plek",
+          "description": "Alleen nodig als er meer dan één plek is."
+        }
+      }
+    },
+    "refresh": {
+      "name": "Nu bijwerken",
+      "description": "Haalt de laadpalen in de buurt en de gevolgde laadpalen meteen op.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Plek",
+          "description": "Alleen nodig als er meer dan één plek is."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "no_place": {
+      "message": "Voeg eerst een plek toe in Public Chargers."
+    },
+    "several_places": {
+      "message": "Er is meer dan één plek; kies er een."
+    },
+    "place_not_found": {
+      "message": "Deze plek is niet gevonden of niet geladen."
+    },
+    "charger_not_found": {
+      "message": "Laadpaal {id} staat niet in de lijst in de buurt."
+    },
+    "not_followed": {
+      "message": "Je volgt laadpaal {id} niet."
+    },
+    "too_many": {
+      "message": "Je kunt hoogstens {max} laadpalen per plek volgen."
+    }
+  }
+}

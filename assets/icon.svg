@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <title>Public Chargers</title>
+  <rect width="128" height="128" rx="28" fill="#1C7ED6"/>
+  <path d="M64 20 C45.2 20 30 34.8 30 53.2 C30 77 64 108 64 108 C64 108 98 77 98 53.2 C98 34.8 82.8 20 64 20 Z" fill="#FFFFFF"/>
+  <rect x="54" y="31" width="5" height="11" rx="2" fill="#1C7ED6"/>
+  <rect x="69" y="31" width="5" height="11" rx="2" fill="#1C7ED6"/>
+  <rect x="48" y="40" width="32" height="19" rx="6" fill="#1C7ED6"/>
+  <path d="M64 59 V67 Q64 72 69 72 H70" fill="none" stroke="#1C7ED6" stroke-width="5" stroke-linecap="round"/>
+</svg>

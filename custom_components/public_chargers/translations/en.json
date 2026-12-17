@@ -1,0 +1,167 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Public chargers nearby",
+        "description": "Choose the place to look around: your home, another zone, or a person or phone (then the list follows where they are). The live data comes from the open data platform DOT-NL of NDW and covers public chargers in the Netherlands.",
+        "data": {
+          "location": "Place",
+          "radius": "Radius"
+        },
+        "data_description": {
+          "location": "A zone, a person or a device tracker with a GPS location.",
+          "radius": "How far around the place to look, in meters."
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "DOT-NL could not be reached. Try again in a moment.",
+      "no_location": "This entity has no location right now. Choose a zone, or a person or phone with GPS."
+    },
+    "abort": {
+      "already_configured": "This place has been added already."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Public chargers",
+        "description": "The chargers list shows the ones you follow and the chargers nearby, the closest first, with how many points are free now. A followed charger gets its own sensors and a switch to get a message when it is free.",
+        "data": {
+          "radius": "Radius",
+          "connectors": "Plugs",
+          "min_power": "Minimum power",
+          "chargers": "Chargers you follow",
+          "nearby_interval": "Update the chargers nearby every",
+          "watch_interval": "Update the chargers you follow every",
+          "keep_alert": "Keep the alert on after a message",
+          "maps_app": "Navigate with",
+          "notify_devices": "Send messages to",
+          "notify_open_path": "Open when tapping the message"
+        },
+        "data_description": {
+          "radius": "How far around the place to look, in meters.",
+          "connectors": "Only points with these plugs count. Leave empty for every plug. Type 2 and CCS fit nearly every car sold in Europe.",
+          "min_power": "Only points with at least this power, in kW. 0 shows all.",
+          "chargers": "Pick at most 10. You can also follow a charger with the star in the card.",
+          "keep_alert": "Off: the alert switches itself off after the message. On: you get a message every time the charger becomes free again.",
+          "maps_app": "The Navigate button in the message opens this app.",
+          "notify_devices": "Phones with the Home Assistant app.",
+          "notify_open_path": "A dashboard path, for example /lovelace/chargers. Empty opens the app."
+        }
+      }
+    },
+    "error": {
+      "too_many": "Follow at most 10 chargers per place."
+    }
+  },
+  "selector": {
+    "maps_app": {
+      "options": {
+        "google": "Google Maps",
+        "apple": "Apple Maps"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "free_nearby": {
+        "name": "Free chargers nearby"
+      },
+      "nearest_free": {
+        "name": "Nearest free charger"
+      },
+      "free_points": {
+        "name": "Free points"
+      }
+    },
+    "binary_sensor": {
+      "free": {
+        "name": "Free"
+      }
+    },
+    "switch": {
+      "alert": {
+        "name": "Notify when free"
+      }
+    }
+  },
+  "services": {
+    "follow": {
+      "name": "Follow a charger",
+      "description": "Follows a charger from the list nearby: it gets its own sensors and an alert switch.",
+      "fields": {
+        "charger_id": {
+          "name": "Charger",
+          "description": "The id of the charger, as in the attributes of Free chargers nearby."
+        },
+        "config_entry_id": {
+          "name": "Place",
+          "description": "Only needed when there is more than one place."
+        }
+      }
+    },
+    "unfollow": {
+      "name": "Stop following a charger",
+      "description": "Removes a followed charger with its sensors and alert.",
+      "fields": {
+        "charger_id": {
+          "name": "Charger",
+          "description": "The id of the charger."
+        },
+        "config_entry_id": {
+          "name": "Place",
+          "description": "Only needed when there is more than one place."
+        }
+      }
+    },
+    "set_alert": {
+      "name": "Notify when free",
+      "description": "Switches the message for a followed charger on or off. When it is free already, the message comes right away.",
+      "fields": {
+        "charger_id": {
+          "name": "Charger",
+          "description": "The id of a charger you follow."
+        },
+        "on": {
+          "name": "On",
+          "description": "On or off."
+        },
+        "config_entry_id": {
+          "name": "Place",
+          "description": "Only needed when there is more than one place."
+        }
+      }
+    },
+    "refresh": {
+      "name": "Update now",
+      "description": "Fetches the chargers nearby and those you follow right away.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Place",
+          "description": "Only needed when there is more than one place."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "no_place": {
+      "message": "Add a place in Public Chargers first."
+    },
+    "several_places": {
+      "message": "There is more than one place; choose one."
+    },
+    "place_not_found": {
+      "message": "This place was not found or is not loaded."
+    },
+    "charger_not_found": {
+      "message": "Charger {id} is not in the list nearby."
+    },
+    "not_followed": {
+      "message": "You do not follow charger {id}."
+    },
+    "too_many": {
+      "message": "You can follow at most {max} chargers per place."
+    }
+  }
+}

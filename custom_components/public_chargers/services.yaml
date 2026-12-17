@@ -1,0 +1,44 @@
+follow:
+  fields:
+    charger_id:
+      required: true
+      example: "NL-TCB-0ACB965D-1AFA-4BEA-BAD2-289A3143ED38"
+      selector:
+        text:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: public_chargers
+
+unfollow:
+  fields:
+    charger_id:
+      required: true
+      selector:
+        text:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: public_chargers
+
+set_alert:
+  fields:
+    charger_id:
+      required: true
+      selector:
+        text:
+    "on":
+      default: true
+      selector:
+        boolean:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: public_chargers
+
+refresh:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: public_chargers

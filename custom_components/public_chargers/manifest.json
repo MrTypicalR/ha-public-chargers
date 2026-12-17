@@ -1,0 +1,21 @@
+{
+  "domain": "public_chargers",
+  "name": "Public Chargers",
+  "after_dependencies": [
+    "frontend",
+    "mobile_app"
+  ],
+  "codeowners": [
+    "@MrTypicalR"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "http"
+  ],
+  "documentation": "https://github.com/MrTypicalR/ha-public-chargers",
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/MrTypicalR/ha-public-chargers/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}
