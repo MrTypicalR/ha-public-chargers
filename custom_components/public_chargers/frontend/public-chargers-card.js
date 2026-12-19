@@ -22,7 +22,7 @@
  * again (learned per hour of the day, weekdays and weekends apart).
  */
 
-const VERSION = '0.3.0';
+const VERSION = '0.3.1';
 const DOMAIN = 'public_chargers';
 const MAP_ZOOM = 17;
 

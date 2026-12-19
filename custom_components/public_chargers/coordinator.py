@@ -154,6 +154,8 @@ class ChargersCoordinator(DataUpdateCoordinator[ChargersData]):
         self.min_kw = float(options.get(CONF_MIN_POWER) or 0)
         self.nearby_interval = timedelta(minutes=int(options.get(CONF_NEARBY_INTERVAL, DEFAULT_NEARBY_INTERVAL)))
         self.followed_info = followed_options(entry)
+        # The device registry ID of the place, set when the entry is set up.
+        self.place_device_id: str | None = None
         self._nearby: list[Nearby] = []
         self._nearby_at: datetime | None = None
         self._nearby_center: tuple[float, float] | None = None

@@ -19,7 +19,7 @@ from .car import CarWatch
 from .config_flow import user_agent
 from .const import CARD_FILENAME, CONF_CHARGERS, DOMAIN, FRONTEND_URL_BASE
 from .coordinator import ChargersConfigEntry, ChargersCoordinator, followed_options, usual_store
-from .entity import charger_identifier
+from .entity import charger_identifier, place_fields
 from .notifier import Alerts, alert_store
 from .services import async_setup_services
 
@@ -51,6 +51,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ChargersConfigEntry) -> 
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
 
+    # The place's device comes first, so the followed chargers can point to it.
+    place = dr.async_get(hass).async_get_or_create(config_entry_id=entry.entry_id, **place_fields(coordinator))
+    coordinator.place_device_id = place.id
     _remove_old_chargers(hass, entry)
     for stop in [*await coordinator.alerts.async_setup(), *coordinator.car.setup()]:
         entry.async_on_unload(stop)

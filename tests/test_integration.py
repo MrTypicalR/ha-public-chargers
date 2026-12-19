@@ -182,6 +182,8 @@ async def test_follow_and_unfollow(hass: HomeAssistant, dotnl: FakeDotNl) -> Non
     assert alert.state == "off"
     device = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, f"{entry.entry_id}_{NEAR}")})
     assert device is not None and device.name == "Teststraat 120"
+    place = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, entry.entry_id)})
+    assert device.via_device_id == place.id
     nearby = hass.states.get(entity_id(hass, "sensor", f"{entry.entry_id}_free_nearby"))
     assert nearby.attributes["chargers"][0]["followed"] is True
     assert nearby.attributes["followed"][0]["alert"] is False
